@@ -156,6 +156,14 @@ void ClientSideNetworkHandler::handle(const RakNet::RakNetGUID& source, StartGam
 		SharedConstants::StorageVersion);
 	level->isClientSide = true;
 
+	/* The server's time of day, before anything is lit or drawn. A level is
+	 * born at time 0, morning, and SetTimePacket only comes once we are
+	 * standing in it, so joining at night showed day and then snapped dark. */
+	if (packet->time >= 0) {
+		level->setTime(packet->time);
+		level->updateSkyBrightness();
+	}
+
 	bool isCreative = (packet->gameType == GameType::Creative);
 	LocalPlayer* player = new LocalPlayer(minecraft, level, minecraft->user, level->dimension->id, isCreative);
 	player->owner = rakPeer->GetMyGUID();

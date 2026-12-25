@@ -740,6 +740,24 @@ void GameRenderer::pick(float a) {
 		}
 	}
 }
+/*private*/
+float GameRenderer::getFogBrTarget() {
+    float brr = mc->level->getBrightness(	Mth::floor(mc->cameraTargetPlayer->x),
+											Mth::floor(mc->cameraTargetPlayer->y),
+											Mth::floor(mc->cameraTargetPlayer->z));
+
+	float whiteness = (3 - mc->options.viewDistance) / 3.0f;
+    return brr * (1 - whiteness) + whiteness;
+}
+
+/*public*/
+void GameRenderer::snapFog() {
+	// The sky eases towards the light around you, which is for walking out of a
+	// cave. Entering a world is not that: start there.
+	if (mc->level && mc->cameraTargetPlayer)
+		fogBrO = fogBr = getFogBrTarget();
+}
+
 /*public*/
 void GameRenderer::tick(int nTick, int maxTick) {
 	--_t_keepPic;
@@ -782,13 +800,7 @@ void GameRenderer::tick(int nTick, int maxTick) {
 
 	tickFov();
 
-    float brr = mc->level->getBrightness(	Mth::floor(mc->cameraTargetPlayer->x),
-											Mth::floor(mc->cameraTargetPlayer->y),
-											Mth::floor(mc->cameraTargetPlayer->z));
-
-	float whiteness = (3 - mc->options.viewDistance) / 3.0f;
-    float fogBrT = brr * (1 - whiteness) + whiteness;
-    fogBr += (fogBrT - fogBr) * 0.1f;
+    fogBr += (getFogBrTarget() - fogBr) * 0.1f;
 
     _tick++;
 

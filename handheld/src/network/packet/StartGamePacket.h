@@ -20,15 +20,19 @@ public:
 	// fail and these defaults stand. Health 0 or less means "not told".
 	float yRot, xRot;
 	int health;
+	// The time of day, so the first frame is not noon in a world where it is
+	// night. Below zero means "not told".
+	int32_t time;
 
 	StartGamePacket()
 	:	yRot(0),
 		xRot(0),
-		health(0)
+		health(0),
+		time(-1)
 	{
 	}
 
-	StartGamePacket(int32_t seed, int levelGeneratorVersion, int gameType, int entityId, float x, float y, float z, float yRot, float xRot, int health)
+	StartGamePacket(int32_t seed, int levelGeneratorVersion, int gameType, int entityId, float x, float y, float z, float yRot, float xRot, int health, int32_t time)
 	:	levelSeed(seed),
 		levelGeneratorVersion(levelGeneratorVersion),
 		gameType(gameType),
@@ -38,7 +42,8 @@ public:
 		z(z),
 		yRot(yRot),
 		xRot(xRot),
-		health(health)
+		health(health),
+		time(time)
 	{
 	}
 
@@ -56,6 +61,7 @@ public:
 		bitStream->Write(yRot);
 		bitStream->Write(xRot);
 		bitStream->Write((signed char)health);
+		bitStream->Write(time);
 	}
 
 	void read(RakNet::BitStream* bitStream)
@@ -75,6 +81,10 @@ public:
 			xRot = rx;
 			health = h;
 		}
+
+		int32_t t;
+		if (bitStream->Read(t))
+			time = t;
 	}
 
 	void handle(const RakNet::RakNetGUID& source, NetEventCallback* callback)

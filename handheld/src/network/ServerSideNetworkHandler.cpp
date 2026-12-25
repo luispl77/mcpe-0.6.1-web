@@ -239,7 +239,8 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, LoginPac
             newPlayer->entityId,
             newPlayer->x, newPlayer->y - newPlayer->heightOffset, newPlayer->z,
             newPlayer->yRot, newPlayer->xRot,
-            newPlayer->health
+            newPlayer->health,
+            level->getTime()
         ).write(&bitStream);
 
         rakPeer->Send(&bitStream, HIGH_PRIORITY, RELIABLE_ORDERED, 0, source, false);

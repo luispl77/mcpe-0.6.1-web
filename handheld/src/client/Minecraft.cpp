@@ -1591,6 +1591,9 @@ void Minecraft::_levelGenerated()
 	}
 
 	this->cameraTargetPlayer = player;
+#ifndef STANDALONE_SERVER
+	if (gameRenderer) gameRenderer->snapFog();
+#endif
 
 	if (raknetInstance->isServer())
 		raknetInstance->announceServer(user->name);

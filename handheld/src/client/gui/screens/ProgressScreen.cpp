@@ -8,13 +8,18 @@
 #include "../../renderer/Textures.h"
 
 ProgressScreen::ProgressScreen()
-:	ticks(0)
+:	ticks(0),
+	worldFrames(0)
 {
 }
 
 void ProgressScreen::render( int xm, int ym, float a )
 {
-	if (minecraft->isLevelGenerated()) {
+	/* The world is already being drawn behind this screen. Its first frames
+	 * are not fit to be seen: chunks are still being meshed, and the sky's
+	 * first draw comes out white, which at night is a flash. Stay in front of
+	 * them, then leave with a finished frame. */
+	if (minecraft->isLevelGenerated() && ++worldFrames > 4) {
 		minecraft->setScreen(NULL);
 		return;
 	}
@@ -65,7 +70,7 @@ void ProgressScreen::render( int xm, int ym, float a )
 	const char* title = "Generating world";
 	minecraft->font->drawShadow(title, (float)((width - minecraft->font->width(title)) / 2), (float)(height / 2 - 4 - 16), 0xffffff);
 
-	const char* status = minecraft->getProgressMessage();
+	const char* status = worldFrames ? "Preparing" : minecraft->getProgressMessage();
 	const int progressWidth = minecraft->font->width(status);
 	const int progressLeft  = (width - progressWidth) / 2;
 	const int progressY = height / 2 - 4 + 8;
@@ -77,7 +82,7 @@ void ProgressScreen::render( int xm, int ym, float a )
 #endif
     
 	// If we're locating the server, show our famous spinner!
-	bool isLocating = (minecraft->getProgressStatusId() == 0);
+	bool isLocating = (!worldFrames && minecraft->getProgressStatusId() == 0);
 	if (isLocating) {
 		const int spinnerX = progressLeft + progressWidth + 6;
 		static const char* spinnerTexts[] = {"-", "\\", "|", "/"};
@@ -93,7 +98,7 @@ bool ProgressScreen::isInGameScreen() { return false; }
 
 void ProgressScreen::tick() {
 	// After 10 seconds of not connecting -> write an error message and go back
-	if (++ticks == 10 * SharedConstants::TicksPerSecond && minecraft->getProgressStatusId() == 0) {
+	if (++ticks == 10 * SharedConstants::TicksPerSecond && !worldFrames && minecraft->getProgressStatusId() == 0) {
 		minecraft->setScreen( new DisconnectionScreen("Could not connect to server. Try again.") );
 	}
 }

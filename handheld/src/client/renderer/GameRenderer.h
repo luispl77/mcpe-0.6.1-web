@@ -28,6 +28,7 @@ public:
 	void setupGuiScreen(bool clearColorBuffer);
 
 	void tick(int nTick, int maxTick);
+	void snapFog();
 	void render(float a);
 	void renderLevel(float a);
 	void renderItemInHand(float a, int eye);
@@ -98,6 +99,7 @@ private:
 	float fb;
 
 	float fogBrO, fogBr;
+	float getFogBrTarget();
 
 	float _rotX;
 	float _rotY;

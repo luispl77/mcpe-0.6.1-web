@@ -14,6 +14,7 @@ public:
 	void tick();
 private:
 	int ticks;
+	int worldFrames;
 };
 
 #endif /*NET_MINECRAFT_CLIENT_GUI_SCREENS__ProgressScreen_H__*/
