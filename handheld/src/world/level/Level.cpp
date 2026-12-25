@@ -515,6 +515,9 @@ bool Level::loadPlayerData(Player* player) {
 void Level::savePlayerData(Player* player) {
 	if (!player || player->name.empty())
 		return;
+	// A remote player trails their last packet by a few ticks; save where they
+	// really are and look, not somewhere on the way there.
+	player->finishLerp();
 	levelStorage->savePlayerData(player->name, player);
 }
 

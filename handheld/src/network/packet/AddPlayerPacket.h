@@ -69,7 +69,7 @@ public:
 		bitStream->Read(carriedItemAuxValue);
 		RakDataInput dis(*bitStream);
 		unpack = SynchedEntityData::unpack(&dis);
-		yRot = PacketUtil::Rot_degreesToChar(ry);
+		yRot = PacketUtil::Rot_charToDegrees(ry);
 		xRot = PacketUtil::Rot_charToDegrees(rx);
 	}
 

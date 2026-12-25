@@ -262,6 +262,14 @@ void Mob::lerpTo( float x, float y, float z, float yRot, float xRot, int steps )
 	lSteps = steps;
 }
 
+void Mob::finishLerp()
+{
+	if (lSteps <= 0) return;
+	lSteps = 0;
+	setPos(lx, ly, lz);
+	setRot(lyr, lxr);
+}
+
 void Mob::superTick()
 {
 	super::tick();

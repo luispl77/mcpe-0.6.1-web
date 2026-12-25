@@ -160,11 +160,22 @@ void ClientSideNetworkHandler::handle(const RakNet::RakNetGUID& source, StartGam
 	LocalPlayer* player = new LocalPlayer(minecraft, level, minecraft->user, level->dimension->id, isCreative);
 	player->owner = rakPeer->GetMyGUID();
 	player->entityId = packet->entityId;
-	player->moveTo(packet->x, packet->y, packet->z, player->yRot, player->xRot);
+	player->moveTo(packet->x, packet->y, packet->z, packet->yRot, packet->xRot);
+
+	/* Start at the health the server remembers. Left at a full bar, the
+	 * server's first SetHealthPacket reads as a drop, and hurtTo() plays that
+	 * as being hit: the camera kicks and the hearts flash. Nobody hit them.
+	 *
+	 * Zero still goes the old way round, so that whoever left while dead is
+	 * taken through dying to the respawn screen. */
+	if (packet->health > 0)
+		player->health = player->lastHealth = packet->health;
 
 	LOGI("new pos: %f, %f [%f - %f]\n", player->x, player->z, player->bb.y0, player->bb.y1);
 
 	minecraft->setLevel(level, "ClientSideNetworkHandler -> setLevel", player);
+	// setLevel() runs resetPos(), which levels the view.
+	player->xRot = player->xRotO = packet->xRot;
 	minecraft->setIsCreativeMode(isCreative);
 }
 

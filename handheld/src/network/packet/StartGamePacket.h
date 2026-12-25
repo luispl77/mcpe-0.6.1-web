@@ -14,18 +14,31 @@ public:
 	int entityId;
 	float x, y, z;
 
+	// Where they were looking and how hurt they were when they left. Last on
+	// the wire, so either end may be a build that does not know about them:
+	// an older client ignores the tail, and from an older server the reads
+	// fail and these defaults stand. Health 0 or less means "not told".
+	float yRot, xRot;
+	int health;
+
 	StartGamePacket()
+	:	yRot(0),
+		xRot(0),
+		health(0)
 	{
 	}
 
-	StartGamePacket(int32_t seed, int levelGeneratorVersion, int gameType, int entityId, float x, float y, float z)
+	StartGamePacket(int32_t seed, int levelGeneratorVersion, int gameType, int entityId, float x, float y, float z, float yRot, float xRot, int health)
 	:	levelSeed(seed),
 		levelGeneratorVersion(levelGeneratorVersion),
 		gameType(gameType),
 		entityId(entityId),
 		x(x),
 		y(y),
-		z(z)
+		z(z),
+		yRot(yRot),
+		xRot(xRot),
+		health(health)
 	{
 	}
 
@@ -40,6 +53,9 @@ public:
 		bitStream->Write(x);
 		bitStream->Write(y);
 		bitStream->Write(z);
+		bitStream->Write(yRot);
+		bitStream->Write(xRot);
+		bitStream->Write((signed char)health);
 	}
 
 	void read(RakNet::BitStream* bitStream)
@@ -51,6 +67,14 @@ public:
 		bitStream->Read(x);
 		bitStream->Read(y);
 		bitStream->Read(z);
+
+		float ry, rx;
+		signed char h;
+		if (bitStream->Read(ry) && bitStream->Read(rx) && bitStream->Read(h)) {
+			yRot = ry;
+			xRot = rx;
+			health = h;
+		}
 	}
 
 	void handle(const RakNet::RakNetGUID& source, NetEventCallback* callback)

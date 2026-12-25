@@ -67,6 +67,8 @@ public:
 		return item->getIcon();	
 	}
     virtual void lerpTo(float x, float y, float z, float yRot, float xRot, int steps);
+	// Go straight to where lerpTo() was heading.
+	void	finishLerp();
 
 	void	setYya( float yya );
 	float	getSpeed();
