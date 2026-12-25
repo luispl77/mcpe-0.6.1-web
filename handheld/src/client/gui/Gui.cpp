@@ -227,7 +227,7 @@ void Gui::tick() {
 	    guiMessages.at(i).ticks++;
 	}
 
-    if (!minecraft->isCreativeMode())
+    if (!minecraft->isCreativeMode() && minecraft->level && minecraft->player && !minecraft->screen)
         tickItemDrop();
 }
 
@@ -446,6 +446,11 @@ int Gui::itemCountItoa( char* buffer, int count )
 
 void Gui::tickItemDrop()
 {
+	if (!minecraft->level || !minecraft->player || !minecraft->player->inventory || minecraft->screen) {
+		_currentDropSlot = -1;
+		_currentDropTicks = -1;
+		return;
+	}
 	// Handle item drop
 	static bool isCurrentlyActive = false;
 	isCurrentlyActive = false;
