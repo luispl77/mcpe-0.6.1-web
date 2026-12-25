@@ -21,6 +21,8 @@
 
 #include "../DialogDefinitions.h"
 #include "../SimpleChooseLevelScreen.h"
+#include "../AccountScreen.h"
+#include "../CreateServerScreen.h"
 
 //
 // Buy Button implementation
@@ -152,6 +154,10 @@ void StartMenuScreen::init()
         version = versionString + " (Demo)";
     #endif
 
+	if (minecraft->platform()->canCreateServers()) {
+		bJoin.msg = "Servers";
+		bHost.msg = "New Server";
+	}
 	bJoin.active = bHost.active = bOptions.active = false;
 }
 
@@ -199,11 +205,19 @@ void StartMenuScreen::buttonClicked(::Button* button) {
 	//}
 	if (button->id == bHost.id)
 	{
+		if (minecraft->platform()->canCreateServers()) {
+			minecraft->locateMultiplayer();
+			if (minecraft->platform()->hasAccounts() && minecraft->platform()->accountName().empty())
+				minecraft->setScreen(new AccountScreen(true, true));
+			else
+				minecraft->setScreen(new CreateServerScreen());
+		} else {
 		#if defined(DEMO_MODE) || defined(APPLE_DEMO_PROMOTION)
 			minecraft->setScreen( new SimpleChooseLevelScreen("_DemoLevel") );
 		#else
 			minecraft->screenChooser.setScreen(SCREEN_SELECTWORLD);
 		#endif
+		}
 	}
 	if (button->id == bJoin.id)
 	{

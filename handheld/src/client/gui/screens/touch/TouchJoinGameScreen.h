@@ -23,7 +23,10 @@ class AvailableGamesList : public RolledSelectionListV
 
 public:
 	AvailableGamesList(Minecraft* _minecraft, int _width, int _height)
-	:	RolledSelectionListV(_minecraft, _width, _height, 0, _width, 24, _height, 34),
+	/* The list stops short of the bottom now: Join, Settings and Delete live
+	 * down there, and a row scrolling underneath them would be a row you could
+	 * see and not tap. */
+	:	RolledSelectionListV(_minecraft, _width, _height, 0, _width, 24, _height - 28, 34),
 		selectedItem(-1),
 		startSelected(-1)
 	{
@@ -63,10 +66,31 @@ public:
 
 	bool isInGameScreen();
 private:
-	Button bJoin;
+	TButton bJoin;
+	TButton bSettings;
+	TButton bDelete;
 	TButton bBack;
+	TButton bCreate;
+	TButton bAccount;
 	THeader bHeader;
 	AvailableGamesList* gamesList;
+
+	/* Only on a deployment that has somewhere to make one. Latched in init()
+	 * rather than asked every frame, because setupPositions() sizes the header
+	 * around it and a button that came and went would resize the title bar. */
+	bool _canCreate;
+
+	/* Whether the selected row is a world of ours, refreshed as the selection
+	 * changes rather than every frame: it is a call out to the page, and the
+	 * answer only moves when the selection does. */
+	bool _canManage;
+	int _managedItem;
+
+	/* The account, read once in init(). ScreenChooser builds a new screen
+	 * every time this one is returned to, so signing in or out comes back to a
+	 * screen that has already asked again -- there is nothing to poll for. */
+	bool _hasAccounts;
+	std::string _accountName;
 };
 
 };

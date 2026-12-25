@@ -112,7 +112,6 @@ void NinecraftApp::init()
 	screenChooser.setScreen(SCREEN_STARTMENU);
 #else
 	user->name = "Server";
-	hostMultiplayer();
 #endif
 }
 

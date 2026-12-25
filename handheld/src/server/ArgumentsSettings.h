@@ -11,6 +11,10 @@ public:
 	std::string getLevelDir();
 	bool getShowHelp();
 	int getPort();
+	/// 1 for Creative, 0 for Survival. Creative is what this always was.
+	int getGameType();
+	/// Blank means the server picks one from the clock, as it always did.
+	std::string getSeed();
 private:
 	std::string cachePath;
 	std::string externalPath;
@@ -19,6 +23,8 @@ private:
 	std::string serverKey;
 	bool showHelp;
 	int port;
+	int gameType;
+	std::string seed;
 };
 
 #endif

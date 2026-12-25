@@ -26,6 +26,7 @@ ORIGIN="${MCPE_ORIGIN:-https://mcpe.continualmi.com}"
 # as the page, so there is no CORS to get wrong and one certificate to renew.
 LOBBY_URL="${MCPE_LOBBY_URL:-$ORIGIN/lobby}"
 RELAY_URL="${MCPE_RELAY_URL:-${ORIGIN/https:/wss:}/lobby/relay}"
+SERVERS_URL="${MCPE_SERVERS_URL:-$ORIGIN/servers}"
 
 FILES=(index.html minecraftpe.js minecraftpe.wasm minecraftpe.data)
 OPTIONAL=(menu.mp3)
@@ -47,26 +48,22 @@ for f in "${OPTIONAL[@]}"; do
 	fi
 done
 
-# The two constants, each declared exactly once in its own block in shell.html
-# and carried through into the built page. Anchored on the `var NAME = '';` form
-# so this cannot match a mention in a comment.
-rewrite() {
-	local name="$1" value="$2" file="$3" before after
-	before="$(grep -c "var $name = '';" "$file" || true)"
-	if [ "$before" != "1" ]; then
-		echo "refusing: expected exactly one \`var $name = '';\` in $file, found $before" >&2
-		echo "  the page has changed shape -- check shell.html before trusting this script" >&2
-		exit 1
-	fi
-	sed -i "s|var $name = '';|var $name = '$value';|" "$file"
-	after="$(grep -c "var $name = '$value';" "$file" || true)"
-	[ "$after" = "1" ] || { echo "refusing: rewrite of $name did not take" >&2; exit 1; }
-	echo "  $name -> $value"
-}
+# Rewrite the single minification-safe JSON config block in index.html.
+EMPTY_CFG='{"lobby":"","relay":"","servers":""}'
+NEW_CFG="{\"lobby\":\"$LOBBY_URL\",\"relay\":\"$RELAY_URL\",\"servers\":\"$SERVERS_URL\"}"
 
 echo "pointing the page at this deployment"
-rewrite LOBBY_URL "$LOBBY_URL" "$staging/index.html"
-rewrite RELAY_URL "$RELAY_URL" "$staging/index.html"
+before="$(grep -cF "$EMPTY_CFG" "$staging/index.html" || true)"
+if [ "$before" != "1" ]; then
+	echo "refusing: expected exactly one mcpe-config block in $staging/index.html, found $before" >&2
+	exit 1
+fi
+sed -i "s|$EMPTY_CFG|$NEW_CFG|" "$staging/index.html"
+after="$(grep -cF "$NEW_CFG" "$staging/index.html" || true)"
+[ "$after" = "1" ] || { echo "refusing: rewrite of mcpe-config did not take" >&2; exit 1; }
+echo "  LOBBY_URL   -> $LOBBY_URL"
+echo "  RELAY_URL   -> $RELAY_URL"
+echo "  SERVERS_URL -> $SERVERS_URL"
 
 mkdir -p "$ROOT"
 for f in "$staging"/*; do

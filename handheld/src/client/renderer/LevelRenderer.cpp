@@ -42,6 +42,7 @@ LevelRenderer::LevelRenderer( Minecraft* mc)
 
 	chunks(NULL),
 	sortedChunks(NULL),
+	chunksLength(0),
 
 	xMinChunk(0), yMinChunk(0), zMinChunk(0),
 	xMaxChunk(0), yMaxChunk(0), zMaxChunk(0),
@@ -239,10 +240,13 @@ void LevelRenderer::deleteChunks()
 
 	delete[] sortedChunks;
 	sortedChunks = NULL;
+	chunksLength = 0;
+	xChunks = yChunks = zChunks = 0;
 }
 
 void LevelRenderer::resortChunks( int xc, int yc, int zc )
 {
+	if (!chunks || chunksLength <= 0) return;
 	xc -= CHUNK_SIZE / 2;
 	//yc -= CHUNK_SIZE / 2;
 	zc -= CHUNK_SIZE / 2;
@@ -303,6 +307,7 @@ int LevelRenderer::render( Mob* player, int layer, float alpha )
 	}
 
 	TIMER_PUSH("sortchunks");
+	if (!chunks || chunksLength <= 0) return 0;
 	for (int i = 0; i < 10; i++) {
 		chunkFixOffs = (chunkFixOffs + 1) % chunksLength;
 		Chunk* c = chunks[chunkFixOffs];
@@ -843,6 +848,7 @@ void LevelRenderer::renderHitOutline( Player* player, const HitResult& h, int mo
 
 void LevelRenderer::setDirty( int x0, int y0, int z0, int x1, int y1, int z1 )
 {
+	if (!chunks || xChunks <= 0 || yChunks <= 0 || zChunks <= 0) return;
 	int _x0 = Mth::intFloorDiv(x0, CHUNK_SIZE);
 	int _y0 = Mth::intFloorDiv(y0, CHUNK_SIZE);
 	int _z0 = Mth::intFloorDiv(z0, CHUNK_SIZE);
@@ -885,6 +891,7 @@ void LevelRenderer::setTilesDirty( int x0, int y0, int z0, int x1, int y1, int z
 
 void LevelRenderer::cull( Culler* culler, float a )
 {
+	if (!chunks) return;
 	for (int i = 0; i < chunksLength; i++) {
 		if (!chunks[i]->isEmpty()) {
 			if (!chunks[i]->visible || ((i + cullStep) & 15) == 0) {
@@ -897,6 +904,7 @@ void LevelRenderer::cull( Culler* culler, float a )
 
 void LevelRenderer::skyColorChanged()
 {
+	if (!chunks) return;
 	for (int i = 0; i < chunksLength; i++) {
 		if (chunks[i]->skyLit) {
 			if (!chunks[i]->isDirty()) {

@@ -1,12 +1,13 @@
 #ifndef NET_MINECRAFT_NETWORK_PACKET__StartGamePacket_H__
 #define NET_MINECRAFT_NETWORK_PACKET__StartGamePacket_H__
 
+#include <stdint.h>
 #include "../Packet.h"
 
 class StartGamePacket : public Packet
 {
 public:
-	long levelSeed;
+	int32_t levelSeed;
 	int levelGeneratorVersion;
 	int gameType;
 
@@ -17,7 +18,7 @@ public:
 	{
 	}
 
-	StartGamePacket(long seed, int levelGeneratorVersion, int gameType, int entityId, float x, float y, float z)
+	StartGamePacket(int32_t seed, int levelGeneratorVersion, int gameType, int entityId, float x, float y, float z)
 	:	levelSeed(seed),
 		levelGeneratorVersion(levelGeneratorVersion),
 		gameType(gameType),

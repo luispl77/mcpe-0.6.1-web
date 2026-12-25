@@ -2,6 +2,7 @@
 #include "StartMenuScreen.h"
 #include "SelectWorldScreen.h"
 #include "JoinGameScreen.h"
+#include "AccountScreen.h"
 #include "PauseScreen.h"
 #include "RenameMPLevelScreen.h"
 #include "IngameBlockSelectionScreen.h"
@@ -15,6 +16,10 @@
 Screen* ScreenChooser::createScreen( ScreenId id )
 {
 	Screen* screen = NULL;
+
+	if (id == SCREEN_JOINGAME && _mc->platform()->hasAccounts() && _mc->platform()->accountName().empty()) {
+		return new AccountScreen(true);
+	}
 
 	// The menus outside the world -- title, world list, join -- are the game's
 	// own artwork either way, and the touch versions are the ones people

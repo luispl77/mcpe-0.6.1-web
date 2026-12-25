@@ -29,6 +29,9 @@
 #include "platform/input/Mouse.h"
 #include "platform/input/Keyboard.h"
 #include "platform/input/Multitouch.h"
+// mcpe_field_at() asks the screen that is up whether a tap lands in a field,
+// and Minecraft.h only forward-declares Screen.
+#include "client/gui/Screen.h"
 #include "network/RakNetInstance.h"
 
 static SDL_Window* g_window = 0;
@@ -105,6 +108,52 @@ static bool g_storageReady = false;
 extern "C" EMSCRIPTEN_KEEPALIVE void mcpe_storage_ready()
 {
 	g_storageReady = true;
+}
+
+/** A character typed into the page's off-screen input.
+
+    Only a touch device ever gets here. A browser on a desktop sends everything
+    typed at the canvas as SDL_TEXTINPUT, which is already handled below; a
+    phone sends nothing at all, because it raises no keyboard for a canvas. The
+    page therefore keeps a real input off screen for the game's own text fields
+    to focus, and its keystrokes arrive here.
+
+    Deliberately the same queue as the SDL path rather than a second one into
+    the focused field: a field should not have to know which kind of keyboard
+    the character came from, and the ordering between a typed letter and a
+    backspace has to survive the trip. */
+extern "C" EMSCRIPTEN_KEEPALIVE void mcpe_feed_text(int ch)
+{
+	if (ch >= 32 && ch < 127)
+		Keyboard::feedText((char)ch);
+}
+
+/** Keys that carry no character -- backspace, enter -- from that same input,
+    already translated by the page into the codes Keyboard is written against. */
+extern "C" EMSCRIPTEN_KEEPALIVE void mcpe_feed_key(int key, int down)
+{
+	if (key > 0 && key < 256)
+		Keyboard::feed((unsigned char)key, down ? 1 : 0);
+}
+
+/** Whether a tap at these CSS pixels would land in a text field on the screen
+    that is up, so the page can decide whether to raise the keyboard.
+
+    Asked rather than told because of when it has to be answered. A mobile
+    browser raises its keyboard for a focus() made during a user gesture and
+    ignores one made outside it; the game does not see a tap until the next
+    frame drains the SDL queue, by which time the gesture is long over. So the
+    page asks inside its own touch handler, before the game knows anything
+    happened, and focuses its off-screen input on the answer. */
+extern "C" EMSCRIPTEN_KEEPALIVE int mcpe_field_at(int cssX, int cssY)
+{
+	if (!g_state.app || !g_state.app->screen)
+		return 0;
+
+	int x = (int)(cssX * g_state.mouseScaleX);
+	int y = (int)(cssY * g_state.mouseScaleY);
+	g_state.app->screen->toGUICoordinate(x, y);
+	return g_state.app->screen->textBoxAt(x, y) ? 1 : 0;
 }
 
 /** Called from the page when the browser drops pointer lock.
@@ -364,7 +413,7 @@ static void runFrame()
 	static int framesSinceSync = 0;
 	if (++framesSinceSync >= 1800) {
 		framesSinceSync = 0;
-		EM_ASM(FS.syncfs(false, function () {}););
+		EM_ASM(if (window.mcpeLocalWorlds !== false) FS.syncfs(false, function () {}););
 	}
 #endif
 }
@@ -490,25 +539,25 @@ int main(int argc, char** argv)
 	// mcpe_storage_ready() fires.
 	mkdir("/saves", 0755);
 	EM_ASM(
-		FS.mount(IDBFS, {}, '/saves');
-		FS.syncfs(true, function (err) {
-			if (err) console.error('mcpe: could not load saves from IndexedDB:', err);
-			// Start anyway on failure -- a fresh world beats a hang.
+		if (window.mcpeLocalWorlds === false) {
+			// Server-only deployment: all worlds live on dedicated servers.
+			// /saves stays ephemeral in-memory cache only (no permanent IndexedDB).
 			_mcpe_storage_ready();
-		});
+		} else {
+			FS.mount(IDBFS, {}, '/saves');
+			FS.syncfs(true, function (err) {
+				if (err) console.error('mcpe: could not load saves from IndexedDB:', err);
+				_mcpe_storage_ready();
+			});
 
-		// The game writes saves through plain stdio, which only reaches the
-		// in-memory image of the mount. Nothing here has a shutdown path
-		// (main() returns straight to the browser), so the flush hangs off the
-		// page lifecycle instead.
-		window.addEventListener('beforeunload', function () {
-			FS.syncfs(false, function () {});
-		});
-		// Fires reliably where beforeunload doesn't, notably on mobile.
-		document.addEventListener('visibilitychange', function () {
-			if (document.visibilityState === 'hidden')
+			window.addEventListener('beforeunload', function () {
 				FS.syncfs(false, function () {});
-		});
+			});
+			document.addEventListener('visibilitychange', function () {
+				if (document.visibilityState === 'hidden')
+					FS.syncfs(false, function () {});
+			});
+		}
 	);
 
 	// 0 fps means "drive from requestAnimationFrame", which matches the display.
