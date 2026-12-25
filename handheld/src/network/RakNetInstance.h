@@ -27,6 +27,9 @@ typedef struct PingedCompatibleServer
 	 * is a row that reads as eight identical games. */
 	bool isDedicated;
 	bool isLocked;
+	int playerCount;
+	int maxPlayers;
+	std::string mode;
 #endif
 } PingedCompatibleServer;
 typedef std::vector<PingedCompatibleServer> ServerList;

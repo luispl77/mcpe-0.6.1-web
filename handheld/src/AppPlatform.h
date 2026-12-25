@@ -163,6 +163,10 @@ public:
 	    blank field, because the screen refuses to send one. */
 	virtual bool hasServerPassword(unsigned int route) { return false; }
 
+	virtual void startListingPlayers() {}
+	virtual void stopListingPlayers() {}
+	virtual std::string playerRecords() { return ""; }
+
 	virtual std::string getDateString(int s) { return ""; }
 	//virtual void createUserInputScreen(const char* types) {}
 

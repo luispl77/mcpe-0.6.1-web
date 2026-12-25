@@ -3,6 +3,7 @@
 #include "SelectWorldScreen.h"
 #include "JoinGameScreen.h"
 #include "AccountScreen.h"
+#include "PlayersScreen.h"
 #include "PauseScreen.h"
 #include "RenameMPLevelScreen.h"
 #include "IngameBlockSelectionScreen.h"
@@ -18,7 +19,7 @@ Screen* ScreenChooser::createScreen( ScreenId id )
 	Screen* screen = NULL;
 
 	if (id == SCREEN_JOINGAME && _mc->platform()->hasAccounts() && _mc->platform()->accountName().empty()) {
-		return new AccountScreen(true);
+		return new AccountScreen(SCREEN_STARTMENU, SCREEN_JOINGAME);
 	}
 
 	// The menus outside the world -- title, world list, join -- are the game's
@@ -45,6 +46,7 @@ Screen* ScreenChooser::createScreen( ScreenId id )
 		case SCREEN_STARTMENU:	screen = new Touch::StartMenuScreen();	break;
 		case SCREEN_SELECTWORLD:screen = new Touch::SelectWorldScreen();break;
 		case SCREEN_JOINGAME:	screen = new Touch::JoinGameScreen();	break;
+		case SCREEN_PLAYERS:	screen = new PlayersScreen();	break;
 		case SCREEN_PAUSE:	    screen = new PauseScreen(false); break;
 		case SCREEN_PAUSEPREV:	screen = new PauseScreen(true);	 break;
 		case SCREEN_BLOCKSELECTION:	screen = new Touch::IngameBlockSelectionScreen();	break;
@@ -59,6 +61,7 @@ Screen* ScreenChooser::createScreen( ScreenId id )
 		case SCREEN_STARTMENU:	screen = new StartMenuScreen();  break;
 		case SCREEN_SELECTWORLD:screen = new SelectWorldScreen();break;
 		case SCREEN_JOINGAME:	screen = new JoinGameScreen();   break;
+		case SCREEN_PLAYERS:	screen = new PlayersScreen();    break;
 		case SCREEN_PAUSE:	    screen = new PauseScreen(false); break;
 		case SCREEN_PAUSEPREV:	screen = new PauseScreen(true);	 break;
 		case SCREEN_BLOCKSELECTION:	screen = new IngameBlockSelectionScreen();	break;

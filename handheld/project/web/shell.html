@@ -1569,6 +1569,14 @@
         return '';
       },
 
+      routeForId: function (serverId) {
+        if (!serverId) return 0;
+        for (var i = 0; i < others.length; i++)
+          if (others[i].dedicated && others[i].id === serverId)
+            return (others[i].route || 0) >>> 0;
+        return 0;
+      },
+
       needsUnlock: function (route) {
         if (!route || opened[route]) return false;
         for (var i = 0; i < others.length; i++)
@@ -1627,13 +1635,15 @@
       },
 
       records: function () {
-        /* A fourth column, and a bitfield rather than two more: the reader is
-         * C++03 with no parser in it, and a build older than this one stops at
-         * the third tab and lists everything exactly as it did. */
+        /* Columns: name, world, route, flags, playerCount, maxPlayers, mode.
+         * Tab-separated for C++03; older builds stop at column 3 or 4. */
         return others.map(function (p) {
           var flags = (p.dedicated ? 1 : 0) | (p.locked ? 2 : 0);
+          var count = typeof p.playerCount === 'number' ? p.playerCount : (Array.isArray(p.players) ? p.players.length : 0);
+          var maxP  = typeof p.maxPlayers === 'number' ? p.maxPlayers : 16;
+          var mode  = p.mode || '';
           return (p.name || '') + '\t' + (p.world || '') + '\t' + ((p.route || 0) >>> 0) +
-                 '\t' + flags;
+                 '\t' + flags + '\t' + count + '\t' + maxP + '\t' + mode;
         }).join('\n');
       }
     };
@@ -1705,7 +1715,7 @@
       if (eb) eb.style.display = 'none';
       if (ib) ib.style.display = 'none';
       if (sm) sm.style.display = 'none';
-      if (mm) mm.textContent = 'All worlds run on dedicated servers — sign in to join or create a server.';
+      if (mm) mm.textContent = 'All worlds run on dedicated servers — sign in to join or create a world.';
     }
 
     // The USERINPUT convention the dialogs already use, because the C++ side
@@ -1832,6 +1842,44 @@
       tok = saved.token;
       refreshMine();
     })();
+
+    // Players directory (online + registered accounts) for the Players screen.
+    var playersList = [];
+    var playersPoll = null;
+    var playersLoaded = false;
+
+    function refreshPlayers() {
+      if (!url) { playersList = []; playersLoaded = true; return; }
+      fetch(url + '/players', { cache: 'no-store' })
+        .then(function (r) { return r.ok ? r.json() : { players: [] }; })
+        .then(function (data) {
+          playersList = Array.isArray(data.players) ? data.players : [];
+          playersLoaded = true;
+        })
+        .catch(function () { playersLoaded = true; });
+    }
+
+    window.mcpePlayers = {
+      startListing: function () {
+        if (playersPoll) return;
+        playersLoaded = false;
+        refreshPlayers();
+        playersPoll = setInterval(refreshPlayers, 3000);
+      },
+      stopListing: function () {
+        if (playersPoll) { clearInterval(playersPoll); playersPoll = null; }
+      },
+      loaded: function () { return playersLoaded; },
+      records: function () {
+        return playersList.map(function (p) {
+          var route = (p.online && p.serverId && window.mcpeLobby && window.mcpeLobby.routeForId)
+            ? window.mcpeLobby.routeForId(p.serverId) : 0;
+          return (p.name || '') + '\t' + (p.online ? 1 : 0) + '\t' +
+                 (p.serverName || '') + '\t' + (p.serverMode || '') + '\t' +
+                 (route >>> 0) + '\t' + (p.locked ? 1 : 0);
+        }).join('\n');
+      }
+    };
 
     window.mcpeAccounts = {
       // Same switch as the server list, because it is the same service and

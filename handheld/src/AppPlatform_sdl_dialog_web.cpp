@@ -313,6 +313,35 @@ bool AppPlatform_sdl::hasServerPassword(unsigned int route)
 	return mcpe_servers_has_password(route) != 0;
 }
 
+EM_JS(void, mcpe_players_listen, (int active), {
+	if (!window.mcpePlayers) return;
+	if (active) window.mcpePlayers.startListing();
+	else        window.mcpePlayers.stopListing();
+});
+
+EM_JS(char*, mcpe_players_records, (), {
+	var text = window.mcpePlayers ? (window.mcpePlayers.records() || '') : '';
+	var len = lengthBytesUTF8(text) + 1;
+	var buf = _malloc(len);
+	stringToUTF8(text, buf, len);
+	return buf;
+});
+
+void AppPlatform_sdl::startListingPlayers()
+{
+	mcpe_players_listen(1);
+}
+
+void AppPlatform_sdl::stopListingPlayers()
+{
+	mcpe_players_listen(0);
+}
+
+std::string AppPlatform_sdl::playerRecords()
+{
+	return takeString(mcpe_players_records());
+}
+
 /* ---------------------------------------------------------------------------
  * The soft keyboard
  *

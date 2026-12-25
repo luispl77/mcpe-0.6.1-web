@@ -269,13 +269,16 @@ let leaving = false;
 function publish() {
 	if (leaving) return;
 	const list = [];
-	for (const s of running.values())
+	for (const s of running.values()) {
+		const players = s.child && Array.isArray(s.activePlayers) ? s.activePlayers : [];
 		list.push({
 			id: s.id, name: s.name, world: s.world, mode: s.mode, seed: s.seed,
 			host: '127.0.0.1', port: s.port, up: !!s.child,
+			players: players, playerCount: players.length, maxPlayers: 16,
 			salt: s.salt, passwordHash: s.passwordHash,
 			ownerHash: s.ownerHash, ownerAccount: s.ownerAccount
 		});
+	}
 
 	const tmp = SERVERS_FILE + '.tmp';
 	fs.writeFileSync(tmp, JSON.stringify(list, null, 1));
@@ -317,6 +320,22 @@ function relay(stream, entry) {
 			held = held.slice(nl + 1);
 			if (!line) continue;
 
+			const pidx = line.indexOf('[PLAYERS]');
+			if (pidx >= 0) {
+				const raw = line.slice(pidx + 9).trim();
+				const next = raw
+					? raw.split(',').map((s) => cleanName(s)).filter(Boolean)
+					: [];
+				const prev = Array.isArray(entry.activePlayers) ? entry.activePlayers : [];
+				if (prev.length !== next.length || prev.some((v, i) => v !== next[i])) {
+					entry.activePlayers = next;
+					if (next.length > 0) entry.seenAt = Date.now();
+					publish();
+					console.log('%s: players (%d): %s', entry.id, next.length, next.join(', ') || '(none)');
+				}
+				continue;
+			}
+
 			const now = Date.now();
 			if (now - entry.saidAt >= 1000) { entry.saidAt = now; entry.said = 0; }
 			if (++entry.said > LOG_LINES_PER_SEC) {
@@ -332,6 +351,7 @@ function relay(stream, entry) {
 function start(entry) {
 	if (entry.child) return;   // already running, or still going down
 	entry.sleeping = false;
+	entry.activePlayers = [];
 
 	// Before relay() below attaches, because its handlers read these and
 	// arithmetic on undefined is a brake that silently does nothing.
@@ -357,7 +377,10 @@ function start(entry) {
 	relay(child.stderr, entry);
 
 	child.on('exit', (code, signal) => {
-		if (entry.child === child) entry.child = null;
+		if (entry.child === child) {
+			entry.child = null;
+			entry.activePlayers = [];
+		}
 
 		// Already off the board: /delete got there first, and this is just its
 		// process catching up.
@@ -473,14 +496,57 @@ const server = http.createServer((req, res) => {
 	if (route === '/list' && req.method === 'GET') {
 		const now = Date.now();
 		const out = [];
-		for (const s of running.values())
+		for (const s of running.values()) {
+			const active = s.child && Array.isArray(s.activePlayers) ? s.activePlayers : [];
 			out.push({
 				id: s.id, name: s.name, world: s.world, mode: s.mode,
 				locked: !!s.passwordHash, up: !!s.child,
+				players: active, playerCount: active.length, maxPlayers: 16,
 				upSeconds: Math.round((now - s.startedAt) / 1000),
 				idleSeconds: Math.round((now - s.seenAt) / 1000)
 			});
+		}
 		return send(res, 200, { servers: out });
+	}
+
+	if (route === '/players' && req.method === 'GET') {
+		const onlineByLower = new Map();
+		const list = [];
+		for (const s of running.values()) {
+			if (!s.child || !Array.isArray(s.activePlayers)) continue;
+			for (const pname of s.activePlayers) {
+				const key = pname.toLowerCase();
+				if (onlineByLower.has(key)) continue;
+				const rec = {
+					name: pname,
+					online: true,
+					serverId: s.id,
+					serverName: s.name,
+					serverMode: s.mode || 'creative',
+					locked: !!s.passwordHash
+				};
+				onlineByLower.set(key, rec);
+				list.push(rec);
+			}
+		}
+		const onlineCount = list.length;
+		for (const acc of accounts.values()) {
+			const key = acc.user.toLowerCase();
+			if (onlineByLower.has(key)) continue;
+			list.push({
+				name: acc.user,
+				online: false,
+				serverId: '',
+				serverName: '',
+				serverMode: '',
+				locked: false
+			});
+		}
+		list.sort((a, b) => {
+			if (a.online !== b.online) return a.online ? -1 : 1;
+			return a.name.toLowerCase().localeCompare(b.name.toLowerCase());
+		});
+		return send(res, 200, { players: list, onlineCount: onlineCount, totalCount: list.length });
 	}
 
 	/* ---------------------------------------------------------------------
@@ -627,7 +693,8 @@ const server = http.createServer((req, res) => {
 				salt: salt,
 				passwordHash: password ? crypto.createHash('sha256').update(salt + password).digest('hex') : '',
 				ownerHash: owner ? crypto.createHash('sha256').update(owner).digest('hex') : '',
-				ownerAccount: account ? account.user : ''
+				ownerAccount: account ? account.user : '',
+				activePlayers: []
 			};
 
 			running.set(id, entry);
@@ -837,7 +904,8 @@ function restore() {
 			salt: typeof entry.salt === 'string' ? entry.salt : '',
 			passwordHash: typeof entry.passwordHash === 'string' ? entry.passwordHash : '',
 			ownerHash: typeof entry.ownerHash === 'string' ? entry.ownerHash : '',
-			ownerAccount: cleanUser(entry.ownerAccount)
+			ownerAccount: cleanUser(entry.ownerAccount),
+			activePlayers: []
 		};
 		running.set(id, restored);
 		try { start(restored); } catch (e) { running.delete(id); }

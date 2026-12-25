@@ -6,6 +6,7 @@
 #include "../AccountScreen.h"
 #include "../ServerPasswordScreen.h"
 #include "../../../../network/WebRakNetInstance.h"
+#include <cstdio>
 #include "../../Font.h"
 #include "../../../Minecraft.h"
 #include "../../../renderer/Textures.h"
@@ -74,8 +75,19 @@ void AvailableGamesList::renderItem( int i, int x, int y, int h, Tesselator& t )
 	 * that all looked alike were rows nobody could choose between. */
 	if (s.isDedicated) {
 		drawString(minecraft->font, s.name.C_String(), xx1, y + 4 + 2, color);
-		std::string detail = s.isLocked ? "Server - password" : "Server";
-		drawString(minecraft->font, detail, xx2, y + 18, color2);
+		std::string detail;
+		if (s.mode == "survival")      detail = "Survival";
+		else if (s.mode == "creative") detail = "Creative";
+		else                           detail = "Server";
+		if (s.isLocked) detail += " - Password";
+		drawString(minecraft->font, detail, xx2, y + 18, 0xffcccc90);
+
+		char pbuf[32];
+		snprintf(pbuf, sizeof(pbuf), "%d online", s.playerCount);
+		std::string ptext(pbuf);
+		unsigned int pcolor = s.playerCount > 0 ? 0xff55ff55 : 0xff888888;
+		int pw = minecraft->font->width(ptext);
+		drawString(minecraft->font, ptext, (int)x1 - 24 - pw, y + 6, pcolor);
 	} else {
 		drawString(minecraft->font, s.name.C_String(), xx1, y + 8, color);
 	}
@@ -99,7 +111,7 @@ JoinGameScreen::JoinGameScreen()
 	bSettings(5, "Settings"),
 	bDelete(  6, "Delete"),
 	bBack(    3, "Back"),
-	bCreate(  4, "New Server"),
+	bCreate(  4, "New World"),
 	bAccount( 7, "Sign in"),
 	bHeader(  0, ""),
 	gamesList(NULL),
@@ -367,9 +379,18 @@ void JoinGameScreen::tick()
 		}
 	} else {
 		for (int i = (int)gamesList->copiedServerList.size()-1; i >= 0 ; --i) {
-			for (int j = 0; j < (int) serverList.size(); ++j)
-				if (serverList[j].address == gamesList->copiedServerList[i].address)
+			for (int j = 0; j < (int) serverList.size(); ++j) {
+				if (serverList[j].address == gamesList->copiedServerList[i].address) {
 					gamesList->copiedServerList[i].name = serverList[j].name;
+#if defined(MC_WASM)
+					gamesList->copiedServerList[i].isDedicated = serverList[j].isDedicated;
+					gamesList->copiedServerList[i].isLocked    = serverList[j].isLocked;
+					gamesList->copiedServerList[i].playerCount = serverList[j].playerCount;
+					gamesList->copiedServerList[i].maxPlayers  = serverList[j].maxPlayers;
+					gamesList->copiedServerList[i].mode        = serverList[j].mode;
+#endif
+				}
+			}
 		}
 	}
 
@@ -411,16 +432,34 @@ void JoinGameScreen::render( int xm, int ym, float a )
 
 	if (hasNetwork) {
 #if defined(MC_WASM)
-		// Nothing is being scanned for: there is no LAN to broadcast on, and the
-		// list is polled from the lobby service. The spinner still earns its
-		// place -- it is the only sign the poll is alive when nobody is on.
-		std::string s = "Looking for players...";
+		if (_canCreate) {
+			int totalOnline = 0;
+			if (gamesList) {
+				for (unsigned int i = 0; i < gamesList->copiedServerList.size(); ++i)
+					totalOnline += gamesList->copiedServerList[i].playerCount;
+			}
+			char hbuf[48];
+			if (totalOnline > 0)
+				snprintf(hbuf, sizeof(hbuf), "Worlds (%d online)", totalOnline);
+			else
+				snprintf(hbuf, sizeof(hbuf), "Worlds");
+			std::string s(hbuf);
+			if (minecraft->font->width(s) + 12 > bHeader.width)
+				s = "Worlds";
+			drawCenteredString(minecraft->font, s, baseX, 8, 0xffffffff);
+		} else {
+			std::string s = "Looking for players...";
+			if (minecraft->font->width(s) + 16 > bHeader.width)
+				s = "Looking...";
+			drawCenteredString(minecraft->font, s, baseX, 8, 0xffffffff);
+			const int textWidth = minecraft->font->width(s);
+			const int spinnerX = baseX + textWidth / 2 + 6;
+			static const char* spinnerTexts[] = {"-", "\\", "|", "/"};
+			int n = ((int)(5.5f * getTimeS()) % 4);
+			drawCenteredString(minecraft->font, spinnerTexts[n], spinnerX, 8, 0xffffffff);
+		}
 #else
 		std::string s = "Scanning for WiFi Games...";
-#endif
-		// The header is whatever the buttons leave, and an account button with a
-		// long name in it can leave less than this sentence needs. Shortened
-		// rather than allowed to run under the buttons on either side.
 		if (minecraft->font->width(s) + 16 > bHeader.width)
 			s = "Looking...";
 		drawCenteredString(minecraft->font, s, baseX, 8, 0xffffffff);
@@ -431,6 +470,7 @@ void JoinGameScreen::render( int xm, int ym, float a )
 		static const char* spinnerTexts[] = {"-", "\\", "|", "/"};
 		int n = ((int)(5.5f * getTimeS()) % 4);
 		drawCenteredString(minecraft->font, spinnerTexts[n], spinnerX, 8, 0xffffffff);
+#endif
 	} else {
 		drawCenteredString(minecraft->font, "WiFi is disabled", baseX, 8, 0xffffffff);
 	}

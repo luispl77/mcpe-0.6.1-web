@@ -306,6 +306,7 @@ const server = http.createServer((req, res) => {
 				id: s.id,
 				name: s.name,
 				world: s.world,
+				mode: s.mode || '',
 				route: route,
 				age: 0,
 				dedicated: true,
@@ -313,7 +314,10 @@ const server = http.createServer((req, res) => {
 				// Asleep is still listed: joining is what wakes it. The client
 				// reads rows positionally and ignores this; it is for the page
 				// and for anybody reading the JSON to see the state at all.
-				up: !!s.up
+				up: !!s.up,
+				players: s.players || [],
+				playerCount: s.players ? s.players.length : 0,
+				maxPlayers: s.maxPlayers || 16
 			});
 		for (const [id, p] of players)
 			out.push({
@@ -621,6 +625,11 @@ function loadServers() {
 			id: id,
 			name: clean(entry.name, 20) || 'Server',
 			world: clean(entry.world, 20),
+			mode: clean(entry.mode, 16) || '',
+			players: Array.isArray(entry.players)
+				? entry.players.map((p) => clean(p, 20)).filter(Boolean)
+				: [],
+			maxPlayers: Number(entry.maxPlayers) > 0 ? Number(entry.maxPlayers) : 16,
 			host: host,
 			port: port,
 			salt: clean(entry.salt, 64) || '',

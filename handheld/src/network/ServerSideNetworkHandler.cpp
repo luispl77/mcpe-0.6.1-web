@@ -161,7 +161,7 @@ void ServerSideNetworkHandler::onDisconnect(const RakNet::RakNetGUID& guid)
 			level->removeEntity(player);
 			//level->removePlayer(player);
 			
-			LOGI("&e@disc: %p", player);
+			LOGI("&e@disc: %p\n", player);
 
 			break;
 		}

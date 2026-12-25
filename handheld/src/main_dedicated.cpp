@@ -6,8 +6,12 @@
 #include <signal.h>
 #include <unistd.h>
 
+#include <algorithm>
+#include <vector>
+#include <string>
 #include "world/level/LevelSettings.h"
 #include "world/level/Level.h"
+#include "world/entity/player/Player.h"
 #include "world/level/chunk/ChunkSource.h"
 #include "server/ArgumentsSettings.h"
 #include "platform/time.h"
@@ -87,11 +91,42 @@ int main(int numArguments, char* pszArgs[]) {
 	std::cout << "Level has been generated in " << getTimeS() - startTime << std::endl;
 	((MAIN_CLASS*)g_app)->level->saveLevelData();
 	std::cout << "Level has been saved!" << std::endl;
+	printf("\n[PLAYERS] \n");
+	std::string lastPlayersLine;
+	float lastPlayersCheck = getTimeS();
 	float lastAutoSave = getTimeS();
 	while(!app->wantToQuit()) {
 		app->update();
-		// Periodic durability flush every 60s (entities, level.dat, player saves, dirty chunks)
 		float nowS = getTimeS();
+		if (nowS - lastPlayersCheck >= 0.25f) {
+			lastPlayersCheck = nowS;
+			Level* lvl = ((MAIN_CLASS*)g_app)->level;
+			std::vector<std::string> names;
+			if (lvl) {
+				for (unsigned int i = 0; i < lvl->players.size(); ++i) {
+					Player* p = lvl->players[i];
+					if (!p || p->removed || p->reallyRemoveIfPlayer) continue;
+					std::string cleanName;
+					for (unsigned int c = 0; c < p->name.size(); ++c) {
+						char ch = p->name[c];
+						if (ch != ',' && ch != '\t' && ch != '\r' && ch != '\n')
+							cleanName.push_back(ch);
+					}
+					if (!cleanName.empty()) names.push_back(cleanName);
+				}
+			}
+			std::sort(names.begin(), names.end());
+			std::string cur;
+			for (unsigned int i = 0; i < names.size(); ++i) {
+				if (i) cur.push_back(',');
+				cur += names[i];
+			}
+			if (cur != lastPlayersLine) {
+				lastPlayersLine = cur;
+				printf("\n[PLAYERS] %s\n", cur.c_str());
+			}
+		}
+		// Periodic durability flush every 60s (entities, level.dat, player saves, dirty chunks)
 		if (nowS - lastAutoSave >= 60.0f) {
 			lastAutoSave = nowS;
 			Level* lvl = ((MAIN_CLASS*)g_app)->level;

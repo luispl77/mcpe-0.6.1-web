@@ -207,6 +207,11 @@ unsigned int mcpeRouteOf(const RakNet::SystemAddress& address)
 	return routeFromAddress(address);
 }
 
+RakNet::SystemAddress mcpeAddressFromRoute(unsigned int route)
+{
+	return addressFromRoute(route);
+}
+
 WebRakNetInstance::WebRakNetInstance()
 :	_peer(NULL),
 	_listing(false),
@@ -593,12 +598,25 @@ void WebRakNetInstance::refresh()
 			? line.substr(t2 + 1)
 			: line.substr(t2 + 1, t3 - t2 - 1);
 
-		/* A fourth column, absent from a page older than the build. Missing
-		 * means zero means "an ordinary entry", which is what every row was
-		 * before dedicated worlds existed. */
+		const std::string::size_type t4 = (t3 == std::string::npos) ? std::string::npos : line.find('\t', t3 + 1);
+		const std::string::size_type t5 = (t4 == std::string::npos) ? std::string::npos : line.find('\t', t4 + 1);
+		const std::string::size_type t6 = (t5 == std::string::npos) ? std::string::npos : line.find('\t', t5 + 1);
+
 		const unsigned int flags = t3 == std::string::npos
 			? 0u
-			: (unsigned int) strtoul(line.substr(t3 + 1).c_str(), NULL, 10);
+			: (unsigned int) strtoul(line.substr(t3 + 1, t4 == std::string::npos ? std::string::npos : t4 - t3 - 1).c_str(), NULL, 10);
+
+		const int playerCount = t4 == std::string::npos
+			? 0
+			: atoi(line.substr(t4 + 1, t5 == std::string::npos ? std::string::npos : t5 - t4 - 1).c_str());
+
+		const int maxPlayers = t5 == std::string::npos
+			? 16
+			: atoi(line.substr(t5 + 1, t6 == std::string::npos ? std::string::npos : t6 - t5 - 1).c_str());
+
+		const std::string mode = t6 == std::string::npos
+			? std::string()
+			: line.substr(t6 + 1);
 
 		// JoinGameScreen::tick drops entries with an empty name, so a player
 		// without one would silently never appear.
@@ -621,6 +639,9 @@ void WebRakNetInstance::refresh()
 		server.isSpecial = false;
 		server.isDedicated = (flags & 1) != 0;
 		server.isLocked    = (flags & 2) != 0;
+		server.playerCount = playerCount;
+		server.maxPlayers  = maxPlayers > 0 ? maxPlayers : 16;
+		server.mode        = mode;
 		_servers.push_back(server);
 	}
 }

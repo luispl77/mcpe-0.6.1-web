@@ -48,6 +48,7 @@ void mcpeLobbySetWorld(const std::string& worldName);
     address, and every call that manages a dedicated world names it by route
     instead. Defined in WebRakNetInstance.cpp. */
 unsigned int mcpeRouteOf(const RakNet::SystemAddress& address);
+RakNet::SystemAddress mcpeAddressFromRoute(unsigned int route);
 
 class WebRakNetInstance : public IRakNetInstance
 {

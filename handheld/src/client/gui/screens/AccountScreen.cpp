@@ -10,7 +10,7 @@ static const int ID_CREATE = 2;
 static const int ID_LOGOUT = 3;
 static const int ID_BACK   = 4;
 
-AccountScreen::AccountScreen(bool returnToStart, bool openCreateAfter)
+AccountScreen::AccountScreen(ScreenId cancelScreen, ScreenId afterLoginScreen)
 :	bLogIn(NULL),
 	bCreate(NULL),
 	bLogOut(NULL),
@@ -19,8 +19,8 @@ AccountScreen::AccountScreen(bool returnToStart, bool openCreateAfter)
 	tPassword(11, ""),
 	_state(STATE_EDITING),
 	_creating(false),
-	_returnToStart(returnToStart),
-	_openCreateAfter(openCreateAfter)
+	_cancelScreen(cancelScreen),
+	_afterLoginScreen(afterLoginScreen)
 {
 	// Matches what the manager will accept, so the rules are visible before
 	// they are enforced rather than only in a refusal.
@@ -145,8 +145,8 @@ void AccountScreen::buttonClicked(Button* button)
 		return;
 
 	if (button->id == ID_BACK) {
-		if (_returnToStart) minecraft->cancelLocateMultiplayer();
-		minecraft->screenChooser.setScreen(_returnToStart ? SCREEN_STARTMENU : SCREEN_JOINGAME);
+		if (_cancelScreen == SCREEN_STARTMENU) minecraft->cancelLocateMultiplayer();
+		minecraft->screenChooser.setScreen(_cancelScreen);
 		return;
 	}
 
@@ -160,15 +160,15 @@ void AccountScreen::buttonClicked(Button* button)
 		 * out means, and on a shared machine the real answer is to change the
 		 * password, which invalidates every token ever issued. */
 		minecraft->platform()->logOut();
-		minecraft->setScreen(new AccountScreen(true));
+		minecraft->setScreen(new AccountScreen(SCREEN_STARTMENU, _afterLoginScreen));
 	}
 }
 
 bool AccountScreen::handleBackEvent(bool isDown)
 {
 	if (!isDown && _state == STATE_EDITING) {
-		if (_returnToStart) minecraft->cancelLocateMultiplayer();
-		minecraft->screenChooser.setScreen(_returnToStart ? SCREEN_STARTMENU : SCREEN_JOINGAME);
+		if (_cancelScreen == SCREEN_STARTMENU) minecraft->cancelLocateMultiplayer();
+		minecraft->screenChooser.setScreen(_cancelScreen);
 	}
 	return true;
 }
@@ -183,10 +183,7 @@ void AccountScreen::tick()
 		return;
 
 	if (status == 1) {
-		if (_openCreateAfter)
-			minecraft->setScreen(new CreateServerScreen());
-		else
-			minecraft->screenChooser.setScreen(SCREEN_JOINGAME);
+		minecraft->screenChooser.setScreen(_afterLoginScreen);
 		return;
 	}
 

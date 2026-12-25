@@ -154,9 +154,15 @@ void StartMenuScreen::init()
         version = versionString + " (Demo)";
     #endif
 
+	signedInAs.clear();
 	if (minecraft->platform()->canCreateServers()) {
-		bJoin.msg = "Servers";
-		bHost.msg = "New Server";
+		// Left (3-people icon) = Friends, Center (world cube) = Worlds, Right (gear) = Options.
+		bJoin.msg = "Friends";
+		bHost.msg = "Worlds";
+		if (minecraft->platform()->hasAccounts()) {
+			std::string acc = minecraft->platform()->accountName();
+			if (!acc.empty()) signedInAs = "Signed in as " + acc;
+		}
 	}
 	bJoin.active = bHost.active = bOptions.active = false;
 }
@@ -207,10 +213,7 @@ void StartMenuScreen::buttonClicked(::Button* button) {
 	{
 		if (minecraft->platform()->canCreateServers()) {
 			minecraft->locateMultiplayer();
-			if (minecraft->platform()->hasAccounts() && minecraft->platform()->accountName().empty())
-				minecraft->setScreen(new AccountScreen(true, true));
-			else
-				minecraft->setScreen(new CreateServerScreen());
+			minecraft->screenChooser.setScreen(SCREEN_JOINGAME);
 		} else {
 		#if defined(DEMO_MODE) || defined(APPLE_DEMO_PROMOTION)
 			minecraft->setScreen( new SimpleChooseLevelScreen("_DemoLevel") );
@@ -221,12 +224,16 @@ void StartMenuScreen::buttonClicked(::Button* button) {
 	}
 	if (button->id == bJoin.id)
 	{
+		if (minecraft->platform()->canCreateServers()) {
+			minecraft->screenChooser.setScreen(SCREEN_PLAYERS);
+		} else {
         #ifdef APPLE_DEMO_PROMOTION
             minecraft->platform()->createUserInput(DialogDefinitions::DIALOG_DEMO_FEATURE_DISABLED);
         #else
             minecraft->locateMultiplayer();
             minecraft->screenChooser.setScreen(SCREEN_JOINGAME);
         #endif
+		}
 	}
 	if (button->id == bOptions.id)
 	{
@@ -274,6 +281,8 @@ void StartMenuScreen::render( int xm, int ym, float a )
 		t.draw();
 
 		drawString(font, version, versionPosX, (int)(y+h)+2, /*50,*/ 0xffcccccc);//0x666666);
+		if (!signedInAs.empty())
+			drawString(font, signedInAs, 4, height - 10, 0xffcccccc);
 		drawString(font, copyright, copyrightPosX, height - 10, 0xffffff);
 		//patch->draw(t, 0, 20);
 	}

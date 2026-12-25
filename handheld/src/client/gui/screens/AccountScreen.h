@@ -2,6 +2,7 @@
 #define NET_MINECRAFT_CLIENT_GUI_SCREENS__AccountScreen_H__
 
 #include "../Screen.h"
+#include "ScreenChooser.h"
 #include "../components/Button.h"
 #include "../components/TextBox.h"
 
@@ -27,7 +28,7 @@ class AccountScreen: public Screen
 {
 	typedef Screen super;
 public:
-	AccountScreen(bool returnToStart = false, bool openCreateAfter = false);
+	AccountScreen(ScreenId cancelScreen = SCREEN_JOINGAME, ScreenId afterLoginScreen = SCREEN_JOINGAME);
 	~AccountScreen();
 
 	virtual void init();
@@ -60,8 +61,8 @@ private:
 	enum State { STATE_EDITING, STATE_SENDING };
 	State _state;
 	bool _creating;
-	bool _returnToStart;
-	bool _openCreateAfter;
+	ScreenId _cancelScreen;
+	ScreenId _afterLoginScreen;
 	std::string _error;
 };
 

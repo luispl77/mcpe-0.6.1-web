@@ -76,6 +76,10 @@ public:
 	void unlockServer(unsigned int route, const std::string& password);
 	bool hasServerPassword(unsigned int route);
 
+	void startListingPlayers();
+	void stopListingPlayers();
+	std::string playerRecords();
+
 	BinaryBlob readAssetFile(const std::string& filename);
 	TextureData loadTexture(const std::string& filename_, bool textureFolder);
 	void saveScreenshot(const std::string& filename, int glWidth, int glHeight);
