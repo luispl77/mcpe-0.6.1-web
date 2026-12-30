@@ -89,6 +89,10 @@ const CREATE_PER_HOUR = Number(process.env.MCPE_CREATE_PER_HOUR || 6);
  * your own tab all work signed out, exactly as they did.
  */
 const ACCOUNTS_FILE = process.env.MCPE_ACCOUNTS_FILE || path.join(ROOT || '.', 'accounts.json');
+const CHAT_FILE     = process.env.MCPE_CHAT_FILE || path.join(ROOT || '.', 'chat.json');
+const MAX_CHAT      = 100;
+const CHAT_PER_MIN  = 20;
+const CHAT_MIN_GAP_MS = 700;
 const MAX_ACCOUNTS  = Number(process.env.MCPE_MAX_ACCOUNTS || 200);
 
 /** How many worlds one account may have up at once. */
@@ -120,6 +124,9 @@ const running = new Map();
 const creates = new Map();   // source -> [timestamps]
 const logins  = new Map();   // source -> [timestamps]
 const signups = new Map();   // source -> [timestamps]
+const chatRates = new Map(); // user -> [timestamps]
+let chatMessages = [];       // [{id, user, text, ts}]
+let nextChatId = 0;
 
 /* ---------------------------------------------------------------------------
  * Accounts
@@ -154,6 +161,53 @@ function saveAccounts() {
 	// between a readable disk and everybody's worlds.
 	fs.writeFileSync(tmp, JSON.stringify(blob, null, 1), { mode: 0o600 });
 	fs.renameSync(tmp, ACCOUNTS_FILE);
+}
+
+function loadChat() {
+	let blob;
+	try {
+		blob = JSON.parse(fs.readFileSync(CHAT_FILE, 'utf8'));
+	} catch (e) {
+		return;
+	}
+	const list = Array.isArray(blob.messages) ? blob.messages : [];
+	chatMessages = [];
+	let maxId = Number(blob.nextId) || 0;
+	for (const m of list.slice(-MAX_CHAT)) {
+		if (!m || typeof m.user !== 'string' || typeof m.text !== 'string') continue;
+		const id = Number(m.id) || (++maxId);
+		if (id > maxId) maxId = id;
+		chatMessages.push({ id: id, user: m.user, text: m.text.slice(0, 160), ts: Number(m.ts) || 0 });
+	}
+	nextChatId = maxId;
+	if (chatMessages.length) console.log('loaded %d chat message(s)', chatMessages.length);
+}
+
+function saveChat() {
+	const blob = { nextId: nextChatId, messages: chatMessages };
+	const tmp = CHAT_FILE + '.tmp';
+	fs.writeFileSync(tmp, JSON.stringify(blob, null, 1), { mode: 0o600 });
+	fs.renameSync(tmp, CHAT_FILE);
+}
+
+function cleanChatText(value) {
+	if (typeof value !== 'string') return '';
+	return value.replace(/[\x00-\x1f\x7f\t\r\n]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160);
+}
+
+function onlineSummary() {
+	const seen = new Set();
+	const names = [];
+	for (const s of running.values()) {
+		if (!s.child || !Array.isArray(s.activePlayers)) continue;
+		for (const pname of s.activePlayers) {
+			const key = String(pname).toLowerCase();
+			if (seen.has(key)) continue;
+			seen.add(key);
+			names.push(pname);
+		}
+	}
+	return { onlineCount: names.length, onlineNames: names };
 }
 
 /* A name is [a-z0-9_], because it is a key here, a directory-adjacent thing
@@ -573,7 +627,61 @@ const server = http.createServer((req, res) => {
 			if (a.online !== b.online) return a.online ? -1 : 1;
 			return a.name.toLowerCase().localeCompare(b.name.toLowerCase());
 		});
-		return send(res, 200, { players: list, onlineCount: onlineCount, totalCount: list.length });
+		return send(res, 200, { players: list, onlineCount: onlineCount, totalCount: list.length, latestChatId: nextChatId });
+	}
+
+	if (route === '/social' && req.method === 'GET') {
+		const sum = onlineSummary();
+		const last = chatMessages.length ? chatMessages[chatMessages.length - 1] : null;
+		return send(res, 200, {
+			onlineCount: sum.onlineCount,
+			totalAccounts: accounts.size,
+			latestChatId: nextChatId,
+			latestChatUser: last ? last.user : '',
+			latestChatText: last ? last.text : '',
+			latestChatTs: last ? last.ts : 0
+		});
+	}
+
+	if (route === '/chat' && req.method === 'GET') {
+		const sum = onlineSummary();
+		const qIdx = (req.url || '').indexOf('?');
+		let since = 0;
+		if (qIdx >= 0) {
+			const params = new URLSearchParams(req.url.slice(qIdx + 1));
+			since = Math.max(0, Number(params.get('since') || 0) || 0);
+		}
+		const out = since > 0 ? chatMessages.filter((m) => m.id > since) : chatMessages;
+		return send(res, 200, {
+			messages: out,
+			latestId: nextChatId,
+			onlineCount: sum.onlineCount,
+			onlineNames: sum.onlineNames
+		});
+	}
+
+	if (route === '/chat' && req.method === 'POST') {
+		return readBody(req, (body) => {
+			if (body === undefined) return send(res, 413, { error: 'message too large' });
+			if (!body) return send(res, 400, { error: 'bad json' });
+			const account = accountFor(body.token);
+			if (!account) return send(res, 401, { error: 'Sign in to chat' });
+			const text = cleanChatText(body.text);
+			if (!text) return send(res, 400, { error: 'Message is empty' });
+			const now = Date.now();
+			const recent = (chatRates.get(account.user) || []).filter((t) => now - t < 60000);
+			if (recent.length && (now - recent[recent.length - 1]) < CHAT_MIN_GAP_MS)
+				return send(res, 429, { error: 'Slow down a bit' });
+			if (recent.length >= CHAT_PER_MIN)
+				return send(res, 429, { error: 'Too many messages, wait a moment' });
+			recent.push(now);
+			chatRates.set(account.user, recent);
+			const msg = { id: ++nextChatId, user: account.user, text: text, ts: now };
+			chatMessages.push(msg);
+			if (chatMessages.length > MAX_CHAT) chatMessages.splice(0, chatMessages.length - MAX_CHAT);
+			try { saveChat(); } catch (e) { console.log('chat save failed: %s', e.message); }
+			return send(res, 200, { ok: true, message: msg, latestId: nextChatId });
+		});
 	}
 
 	/* ---------------------------------------------------------------------
@@ -947,6 +1055,7 @@ function restore() {
 }
 
 loadAccounts();
+loadChat();
 restore();
 publish();
 server.listen(PORT, HOST, () => {

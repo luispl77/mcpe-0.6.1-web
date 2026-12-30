@@ -2002,6 +2002,126 @@
       }
     };
 
+    // Social summary (Home screen badge) + Global Lobby Chat (Friends -> Chat tab).
+    var SEEN_CHAT_KEY = 'mcpe.chat.seenId';
+    var seenChatId = 0;
+    try { seenChatId = Math.max(0, Number(localStorage.getItem(SEEN_CHAT_KEY) || 0) || 0); } catch (e) {}
+    var socialSummary = { onlineCount: 0, totalAccounts: 0, latestChatId: 0 };
+    var summaryPoll = null;
+    var chatMessages = [];
+    var chatOnlineSet = {};
+    var chatPoll = null;
+    var chatSendStatus = 0; // 0=idle, 1=sending, 2=ok, 3=error
+    var chatSendError = '';
+
+    function saveSeenChat(id) {
+      if (id > seenChatId) {
+        seenChatId = id;
+        try { localStorage.setItem(SEEN_CHAT_KEY, String(seenChatId)); } catch (e) {}
+      }
+    }
+
+    function refreshSocialSummary() {
+      if (!url) return;
+      fetch(url + '/social', { cache: 'no-store' })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (d) {
+          if (!d) return;
+          socialSummary.onlineCount = Number(d.onlineCount) || 0;
+          socialSummary.totalAccounts = Number(d.totalAccounts) || 0;
+          socialSummary.latestChatId = Math.max(socialSummary.latestChatId, Number(d.latestChatId) || 0);
+        })
+        .catch(function () {});
+    }
+
+    function refreshLobbyChat() {
+      if (!url) return;
+      fetch(url + '/chat', { cache: 'no-store' })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (d) {
+          if (!d) return;
+          if (Array.isArray(d.messages)) chatMessages = d.messages;
+          socialSummary.latestChatId = Math.max(socialSummary.latestChatId, Number(d.latestId) || 0);
+          socialSummary.onlineCount = Number(d.onlineCount) || 0;
+          var set = {};
+          if (Array.isArray(d.onlineNames)) {
+            for (var i = 0; i < d.onlineNames.length; i++) set[String(d.onlineNames[i]).toLowerCase()] = true;
+          }
+          chatOnlineSet = set;
+        })
+        .catch(function () {});
+    }
+
+    window.mcpeSocial = {
+      startSummary: function () {
+        if (summaryPoll) return;
+        refreshSocialSummary();
+        summaryPoll = setInterval(refreshSocialSummary, 8000);
+      },
+      stopSummary: function () {
+        if (summaryPoll) { clearInterval(summaryPoll); summaryPoll = null; }
+      },
+      onlineCount: function () { return socialSummary.onlineCount | 0; },
+      totalAccounts: function () { return socialSummary.totalAccounts | 0; },
+      unreadChatCount: function () {
+        var diff = (socialSummary.latestChatId | 0) - (seenChatId | 0);
+        return diff > 0 ? diff : 0;
+      },
+      startChat: function () {
+        if (chatPoll) return;
+        refreshLobbyChat();
+        chatPoll = setInterval(refreshLobbyChat, 2500);
+      },
+      stopChat: function () {
+        if (chatPoll) { clearInterval(chatPoll); chatPoll = null; }
+      },
+      markChatSeen: function () {
+        if (socialSummary.latestChatId > seenChatId) saveSeenChat(socialSummary.latestChatId);
+      },
+      chatRecords: function () {
+        return chatMessages.map(function (m) {
+          var u = String(m.user || '').replace(/[\t\r\n]/g, ' ');
+          var t = String(m.text || '').replace(/[\t\r\n]/g, ' ');
+          var sec = Math.floor((Number(m.ts) || 0) / 1000);
+          var on = chatOnlineSet[u.toLowerCase()] ? 1 : 0;
+          return (m.id | 0) + '\t' + u + '\t' + sec + '\t' + on + '\t' + t;
+        }).join('\n');
+      },
+      sendChat: function (text) {
+        if (!url) { chatSendStatus = 3; chatSendError = 'Chat unavailable'; return; }
+        if (!tok) { chatSendStatus = 3; chatSendError = 'Sign in to chat'; return; }
+        chatSendStatus = 1;
+        chatSendError = '';
+        fetch(url + '/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token: tok, text: String(text || '') })
+        }).then(function (r) {
+          return r.json().catch(function () { return {}; }).then(function (body) { return { ok: r.ok, body: body }; });
+        }).then(function (out) {
+          if (!out.ok || !out.body.message) {
+            chatSendStatus = 3;
+            chatSendError = out.body.error || 'Could not send';
+            return;
+          }
+          var m = out.body.message;
+          var exists = false;
+          for (var i = 0; i < chatMessages.length; i++) { if (chatMessages[i].id === m.id) { exists = true; break; } }
+          if (!exists) chatMessages.push(m);
+          if (chatMessages.length > 100) chatMessages.splice(0, chatMessages.length - 100);
+          socialSummary.latestChatId = Math.max(socialSummary.latestChatId, m.id | 0);
+          saveSeenChat(m.id | 0);
+          chatSendStatus = 2;
+          chatSendError = '';
+        }).catch(function () {
+          chatSendStatus = 3;
+          chatSendError = 'Network error';
+        });
+      },
+      sendStatus: function () { return chatSendStatus; },
+      sendError: function () { return chatSendError; }
+    };
+
     window.mcpeAccounts = {
       // Same switch as the server list, because it is the same service and
       // there is nothing to sign in to without one.

@@ -9,6 +9,7 @@
 #include "../../../../platform/log.h"
 #include "../../../renderer/Textures.h"
 #include "../../../sound/SoundEngine.h"
+#include "../../../gui/screens/ChatScreen.h"
 
 static const int AREA_DPAD_FIRST = 100;
 static const int AREA_DPAD_N = 100;
@@ -17,6 +18,7 @@ static const int AREA_DPAD_W = 102;
 static const int AREA_DPAD_E = 103;
 static const int AREA_DPAD_C = 104;
 static const int AREA_PAUSE = 105;
+static const int AREA_CHAT = 106;
 
 static int cPressed = 0;
 static int cReleased = 0;
@@ -74,6 +76,8 @@ TouchscreenInput_TestFps::TouchscreenInput_TestFps( Minecraft* mc, Options* opti
 	aUp(0),
 	aDown(0),
 	aPause(0),
+	aChat(0),
+	_topButtonsArea(0, 0, 0, 0),
 	aJump(0),
 	aUpLeft(0),
 	aUpRight(0),
@@ -162,10 +166,16 @@ void TouchscreenInput_TestFps::onConfigChanged(const Config& c) {
 #ifdef MC_TOUCH_PAUSE_BUTTON
     float maxPixels = _minecraft->pixelCalc.millimetersToPixels(10);
     float btnSize = Mth::Min(18 * Gui::GuiScale, maxPixels);
+    float gap = 4.0f;
 	_model.addArea(AREA_PAUSE, aPause = new RectangleArea(w - 4 - btnSize,
                                                           4,
                                                           w - 4,
                                                           4 + btnSize));
+	_model.addArea(AREA_CHAT, aChat = new RectangleArea(w - 4 - btnSize * 2 - gap,
+                                                        4,
+                                                        w - 4 - btnSize - gap,
+                                                        4 + btnSize));
+	_topButtonsArea = RectangleArea(w - 4 - btnSize * 2 - gap, 4, w - 4, 4 + btnSize);
 #endif /* MC_TOUCH_PAUSE_BUTTON */
 
 	//rebuild();
@@ -308,6 +318,12 @@ void TouchscreenInput_TestFps::tick( Player* player )
 				_minecraft->screenChooser.setScreen(SCREEN_PAUSE);
             }
 		}
+		else if (areaId == AREA_CHAT) {
+			if (Multitouch::isReleased(p)) {
+                _minecraft->soundEngine->playUI("random.click", 1, 1);
+				_minecraft->setScreen(new ChatScreen());
+            }
+		}
 #endif /*MC_TOUCH_PAUSE_BUTTON*/
 		_buttons[areaId - AREA_DPAD_FIRST] = setButton;
 	}
@@ -401,6 +417,39 @@ void TouchscreenInput_TestFps::render( float a ) {
 	rebuild();
 	//drawArrayVTC(_bufferId, 5 * 2 * 3, 24);
 
+#ifdef MC_TOUCH_PAUSE_BUTTON
+	if (!_options->hideGui && !_minecraft->screen && aChat) {
+		const float x0 = aChat->_x0 * Gui::InvGuiScale;
+		const float y0 = aChat->_y0 * Gui::InvGuiScale;
+		const float x1 = aChat->_x1 * Gui::InvGuiScale;
+		const float y1 = aChat->_y1 * Gui::InvGuiScale;
+		const float u = (x1 - x0) / 18.0f;
+		const bool down = isButtonDown(AREA_CHAT);
+		// Native 0.6.1 beveled stone square matching the Pause button beside it
+		const int bg = down ? 0x586b625f : 0x6e8e827d;
+		const int hi = down ? 0x50a8a09a : 0x7ac6bfb9;
+		const int lo = down ? 0x702c2827 : 0x822c2827;
+		const int fg = down ? 0x78d8d8d8 : 0xa8f2f2f2;
+		const int sh = 0x72474747;
+		fill(x0 + u, y0 + u, x1 - u, y1 - u, bg);
+		fill(x0, y0, x1 - u, y0 + u, hi);
+		fill(x0, y0 + u, x0 + u, y1 - u, hi);
+		fill(x0, y1 - u, x1, y1, lo);
+		fill(x1 - u, y0, x1, y1 - u, lo);
+		// Crisp pixel speech-bubble icon (10x8 texels) with 1px shadow
+		const float bx = x0 + 4.0f * u;
+		const float by = y0 + 4.5f * u;
+		fill(bx, by + 6.0f * u, bx + 10.0f * u, by + 7.0f * u, sh);
+		fill(bx + 2.0f * u, by + 8.0f * u, bx + 4.0f * u, by + 9.0f * u, sh);
+		fill(bx, by, bx + 10.0f * u, by + 6.0f * u, fg);
+		fill(bx + 2.0f * u, by + 6.0f * u, bx + 5.0f * u, by + 7.0f * u, fg);
+		fill(bx + 2.0f * u, by + 7.0f * u, bx + 4.0f * u, by + 8.0f * u, fg);
+		// Two subtle text lines inside the bubble
+		fill(bx + 2.0f * u, by + 1.5f * u, bx + 8.0f * u, by + 2.5f * u, sh);
+		fill(bx + 2.0f * u, by + 3.5f * u, bx + 6.5f * u, by + 4.5f * u, sh);
+	}
+#endif
+
 	glDisable2(GL_BLEND);
 	//glEnable2(GL_TEXTURE_2D);
 	//glEnable2(GL_CULL_FACE);
@@ -415,7 +464,7 @@ const RectangleArea& TouchscreenInput_TestFps::getRectangleArea()
 }
 const RectangleArea& TouchscreenInput_TestFps::getPauseRectangleArea()
 {
-    return *aPause;
+    return _topButtonsArea;
 }
 
 void TouchscreenInput_TestFps::rebuild() {

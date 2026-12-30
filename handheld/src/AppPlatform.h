@@ -167,6 +167,20 @@ public:
 	virtual void stopListingPlayers() {}
 	virtual std::string playerRecords() { return ""; }
 
+	virtual void startSocialSummary() {}
+	virtual void stopSocialSummary() {}
+	virtual int socialOnlineCount() { return 0; }
+	virtual int socialTotalAccounts() { return 0; }
+	virtual int socialUnreadChatCount() { return 0; }
+
+	virtual void startLobbyChat() {}
+	virtual void stopLobbyChat() {}
+	virtual void markLobbyChatSeen() {}
+	virtual std::string lobbyChatRecords() { return ""; }
+	virtual void sendLobbyChat(const std::string& text) {}
+	virtual int lobbyChatSendStatus() { return 0; }
+	virtual std::string lobbyChatSendError() { return ""; }
+
 	virtual std::string getDateString(int s) { return ""; }
 	//virtual void createUserInputScreen(const char* types) {}
 

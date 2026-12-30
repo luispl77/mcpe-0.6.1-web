@@ -130,6 +130,33 @@ void ServerSideNetworkHandler::displayGameMessage(const std::string& message)
 	raknetInstance->send(packet);
 }
 
+void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, MessagePacket* packet)
+{
+	if (!level || !packet) return;
+	Player* player = getPlayer(source);
+	if (!player) return;
+
+	double now = getTimeS();
+	std::map<RakNet::RakNetGUID, double>::iterator it = _lastChatTime.find(source);
+	if (it != _lastChatTime.end() && (now - it->second) < 0.4)
+		return;
+
+	std::string raw(packet->message.C_String());
+	std::string clean;
+	clean.reserve(100);
+	for (unsigned int i = 0; i < raw.size() && clean.size() < 100; ++i) {
+		unsigned char c = (unsigned char)raw[i];
+		if (c >= 32 && c != 127) clean.push_back((char)c);
+	}
+	while (!clean.empty() && clean[0] == ' ') clean.erase(0, 1);
+	while (!clean.empty() && clean[clean.size() - 1] == ' ') clean.erase(clean.size() - 1, 1);
+	if (clean.empty()) return;
+
+	_lastChatTime[source] = now;
+	std::string formatted = "<" + player->name + "> " + clean;
+	displayGameMessage(formatted);
+}
+
 void ServerSideNetworkHandler::onNewClient(const RakNet::RakNetGUID& clientGuid)
 {
 	LOGI("onNewClient, client guid: %s\n", clientGuid.ToString());

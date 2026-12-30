@@ -43,6 +43,7 @@ public:
 	virtual bool hasClippingArea(IntRectangle& out);
 
     virtual bool isPauseScreen();
+    virtual bool isChatScreen() { return false; }
 	virtual bool isErrorScreen();
 	virtual bool isInGameScreen();
     virtual bool closeOnPlayerHurt();

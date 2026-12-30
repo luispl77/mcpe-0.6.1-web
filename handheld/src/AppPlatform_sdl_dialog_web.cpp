@@ -342,6 +342,72 @@ std::string AppPlatform_sdl::playerRecords()
 	return takeString(mcpe_players_records());
 }
 
+EM_JS(void, mcpe_social_summary_listen, (int active), {
+	if (!window.mcpeSocial) return;
+	if (active) window.mcpeSocial.startSummary();
+	else        window.mcpeSocial.stopSummary();
+});
+
+EM_JS(int, mcpe_social_online_count, (), {
+	return window.mcpeSocial ? (window.mcpeSocial.onlineCount() | 0) : 0;
+});
+
+EM_JS(int, mcpe_social_total_accounts, (), {
+	return window.mcpeSocial ? (window.mcpeSocial.totalAccounts() | 0) : 0;
+});
+
+EM_JS(int, mcpe_social_unread_chat, (), {
+	return window.mcpeSocial ? (window.mcpeSocial.unreadChatCount() | 0) : 0;
+});
+
+EM_JS(void, mcpe_social_chat_listen, (int active), {
+	if (!window.mcpeSocial) return;
+	if (active) window.mcpeSocial.startChat();
+	else        window.mcpeSocial.stopChat();
+});
+
+EM_JS(void, mcpe_social_chat_mark_seen, (), {
+	if (window.mcpeSocial) window.mcpeSocial.markChatSeen();
+});
+
+EM_JS(char*, mcpe_social_chat_records, (), {
+	var text = window.mcpeSocial ? (window.mcpeSocial.chatRecords() || "") : "";
+	var len = lengthBytesUTF8(text) + 1;
+	var buf = _malloc(len);
+	stringToUTF8(text, buf, len);
+	return buf;
+});
+
+EM_JS(void, mcpe_social_chat_send, (const char* text), {
+	if (window.mcpeSocial) window.mcpeSocial.sendChat(UTF8ToString(text));
+});
+
+EM_JS(int, mcpe_social_chat_send_status, (), {
+	return window.mcpeSocial ? (window.mcpeSocial.sendStatus() | 0) : 0;
+});
+
+EM_JS(char*, mcpe_social_chat_send_error, (), {
+	var text = window.mcpeSocial ? (window.mcpeSocial.sendError() || "") : "";
+	var len = lengthBytesUTF8(text) + 1;
+	var buf = _malloc(len);
+	stringToUTF8(text, buf, len);
+	return buf;
+});
+
+void AppPlatform_sdl::startSocialSummary() { mcpe_social_summary_listen(1); }
+void AppPlatform_sdl::stopSocialSummary()  { mcpe_social_summary_listen(0); }
+int AppPlatform_sdl::socialOnlineCount()   { return mcpe_social_online_count(); }
+int AppPlatform_sdl::socialTotalAccounts() { return mcpe_social_total_accounts(); }
+int AppPlatform_sdl::socialUnreadChatCount() { return mcpe_social_unread_chat(); }
+
+void AppPlatform_sdl::startLobbyChat()     { mcpe_social_chat_listen(1); }
+void AppPlatform_sdl::stopLobbyChat()      { mcpe_social_chat_listen(0); }
+void AppPlatform_sdl::markLobbyChatSeen()  { mcpe_social_chat_mark_seen(); }
+std::string AppPlatform_sdl::lobbyChatRecords() { return takeString(mcpe_social_chat_records()); }
+void AppPlatform_sdl::sendLobbyChat(const std::string& text) { mcpe_social_chat_send(text.c_str()); }
+int AppPlatform_sdl::lobbyChatSendStatus() { return mcpe_social_chat_send_status(); }
+std::string AppPlatform_sdl::lobbyChatSendError() { return takeString(mcpe_social_chat_send_error()); }
+
 /* ---------------------------------------------------------------------------
  * The soft keyboard
  *

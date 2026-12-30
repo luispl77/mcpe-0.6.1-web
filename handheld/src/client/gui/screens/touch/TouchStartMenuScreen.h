@@ -37,6 +37,7 @@ private:
 	void _syncModalUi();
 	int _hitSubtleControl(int x, int y) const;
 	void _drawSpeakerIcon(int x, int y, bool on, bool hovered);
+	void _drawFriendsCue();
 	
 	LargeImageButton bHost;
 	LargeImageButton bJoin;

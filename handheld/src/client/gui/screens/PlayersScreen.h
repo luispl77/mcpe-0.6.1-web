@@ -1,15 +1,15 @@
 #ifndef NET_MINECRAFT_CLIENT_GUI_SCREENS__PlayersScreen_H__
 #define NET_MINECRAFT_CLIENT_GUI_SCREENS__PlayersScreen_H__
 
+#include "../Screen.h"
+#include "../components/Button.h"
+#include "../components/TextBox.h"
+#include "../components/RolledSelectionListV.h"
 #include <string>
 #include <vector>
 
-#include "../Screen.h"
-#include "../components/Button.h"
-#include "../components/SmallButton.h"
-#include "../components/RolledSelectionListV.h"
-
-struct PlayerDirectoryEntry {
+struct PlayerDirectoryEntry
+{
 	std::string name;
 	bool online;
 	std::string serverName;
@@ -18,25 +18,41 @@ struct PlayerDirectoryEntry {
 	bool locked;
 };
 
+struct LobbyChatMessage
+{
+	int id;
+	std::string user;
+	long long tsSec;
+	bool online;
+	std::string text;
+};
+
+struct ChatWrappedLine
+{
+	bool isFirst;
+	std::string user;
+	unsigned int userColor;
+	std::string body;
+	std::string age;
+};
+
 class PlayersList : public RolledSelectionListV
 {
-	int startSelected;
-	int selectedItem;
-	std::vector<PlayerDirectoryEntry> entries;
-	std::string selfName;
-
-	friend class PlayersScreen;
-
 public:
-	PlayersList(Minecraft* _minecraft, int _width, int _height)
-	:	RolledSelectionListV(_minecraft, _width, _height, 0, _width, 24, _height - 28, 34),
+	PlayersList(Minecraft* mc, int width, int height)
+	:	RolledSelectionListV(mc, width, height, 0, width, 26, height - 28, 34),
 		selectedItem(-1),
 		startSelected(-1)
-	{
-	}
+	{}
+
+	std::vector<PlayerDirectoryEntry> entries;
+	std::string selfName;
+	int selectedItem;
+	int startSelected;
+
+	virtual int getNumberOfItems() { return (int)entries.size(); }
 
 protected:
-	virtual int getNumberOfItems() { return (int)entries.size(); }
 
 	virtual void selectCancel();
 	virtual void selectStart(int item);
@@ -56,27 +72,55 @@ public:
 
 	virtual void init();
 	virtual void setupPositions();
+	virtual void removed();
 	virtual void tick();
 	virtual void render(int xm, int ym, float a);
 	virtual void buttonClicked(Button* button);
+	virtual void mouseClicked(int x, int y, int buttonNum);
+	virtual void mouseReleased(int x, int y, int buttonNum);
 	virtual void mouseWheel(int x, int y, int dy);
+	virtual void keyPressed(int eventKey);
 	virtual bool handleBackEvent(bool isDown);
 	virtual bool isInGameScreen();
 
 private:
+	void setTab(int tab);
 	void refreshPlayers();
+	void refreshChat();
+	void rebuildChatLines();
+	void submitChat();
+	void renderChatPanel(int xm, int ym);
 	bool isIndexValid(int index);
 
 	Touch::TButton bBack;
+	Touch::TButton bTabPlayers;
+	Touch::TButton bTabChat;
 	Touch::TButton bAccount;
 	Touch::TButton bJoin;
-	Touch::THeader bHeader;
+	Touch::TButton bSend;
+	Touch::TButton bSignInChat;
+	TextBox tChatInput;
 	PlayersList* playersList;
 
 	bool _hasAccounts;
 	std::string _accountName;
 	bool _joining;
 	int _onlineCount;
+	int _activeTab; // 0 = Players, 1 = Chat
+
+	std::vector<LobbyChatMessage> _chatMessages;
+	std::vector<ChatWrappedLine> _chatLines;
+	std::string _lastChatRaw;
+	int _lastWrapWidth;
+	float _chatScroll; // pixels scrolled UP from bottom (0 = pinned to newest)
+	float _chatScrollVel;
+	bool _chatDragging;
+	int _chatDragLastY;
+	double _chatLastFrameTime;
+
+	int _lastSendStatus;
+	std::string _chatError;
+	double _chatErrorUntil;
 };
 
 #endif /*NET_MINECRAFT_CLIENT_GUI_SCREENS__PlayersScreen_H__*/

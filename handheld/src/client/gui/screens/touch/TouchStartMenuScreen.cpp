@@ -122,6 +122,8 @@ StartMenuScreen::StartMenuScreen()
 
 StartMenuScreen::~StartMenuScreen()
 {
+	if (minecraft && minecraft->platform())
+		minecraft->platform()->stopSocialSummary();
 }
 
 void StartMenuScreen::init()
@@ -169,6 +171,7 @@ void StartMenuScreen::init()
 		// Left (3-people icon) = Friends, Center (world cube) = Worlds, Right (gear) = Options.
 		bJoin.msg = "Friends";
 		bHost.msg = "Worlds";
+		minecraft->platform()->startSocialSummary();
 		if (minecraft->platform()->hasAccounts()) {
 			std::string acc = minecraft->platform()->accountName();
 			if (!acc.empty()) signedInAs = "Signed in as " + acc;
@@ -455,6 +458,10 @@ void StartMenuScreen::render( int xm, int ym, float a )
 
 	Screen::render(xm, ym, a);
 
+	if (minecraft->platform()->canCreateServers()) {
+		_drawFriendsCue();
+	}
+
 	if (_showInstallModal) {
 		fill(0, 0, width, height, 0xb8000000);
 		int dlgW = width - 24;
@@ -490,6 +497,59 @@ void StartMenuScreen::render( int xm, int ym, float a )
 		bInstallClose.render(minecraft, xm, ym);
 	}
     glDisable2(GL_BLEND);
+}
+
+void StartMenuScreen::_drawFriendsCue() {
+	int online = minecraft->platform()->socialOnlineCount();
+	int unread = minecraft->platform()->socialUnreadChatCount();
+
+	// 1. Subtle pixel-art speech bubble badge inside the top-right corner of the Friends tile
+	int bx = bJoin.x + bJoin.width - 14;
+	int by = bJoin.y + 4;
+	int sh = 0x90000000;
+	int fg = (unread > 0) ? 0xffffd84d : ((online > 0) ? 0xff70ff70 : 0xffd0d0d0);
+	int ink = (unread > 0) ? 0xff3a2a00 : 0xff303030;
+	// Drop shadow
+	fill(bx + 1, by + 1, bx + 11, by + 8, sh);
+	fill(bx + 3, by + 8, bx + 6, by + 9, sh);
+	// Bubble body + tail
+	fill(bx, by, bx + 10, by + 7, fg);
+	fill(bx + 2, by + 7, bx + 5, by + 8, fg);
+	fill(bx + 2, by + 8, bx + 4, by + 9, fg);
+	// Two tiny text-line dots inside the bubble
+	fill(bx + 2, by + 2, bx + 8, by + 3, ink);
+	fill(bx + 2, by + 4, bx + 6, by + 5, ink);
+
+	// Green live dot at top-left of the Friends tile when players are online
+	if (online > 0) {
+		int dx = bJoin.x + 5;
+		int dy = bJoin.y + 5;
+		fill(dx - 1, dy - 1, dx + 5, dy + 5, 0x90000000);
+		fill(dx, dy, dx + 4, dy + 4, 0xff55ff55);
+		fill(dx + 1, dy + 1, dx + 2, dy + 2, 0xffccffcc);
+	}
+
+	// 2. One muted 1-line live caption directly below the Friends tile
+	char cap[48];
+	unsigned int col = 0xffb0b0b0;
+	if (online > 0 && unread > 0) {
+		if (unread > 9) snprintf(cap, sizeof(cap), "%d online - 9+ new", online);
+		else snprintf(cap, sizeof(cap), "%d online - %d new", online, unread);
+		col = 0xffffe080;
+	} else if (online > 0) {
+		snprintf(cap, sizeof(cap), "%d online - Chat", online);
+		col = 0xff98f098;
+	} else if (unread > 0) {
+		if (unread > 9) snprintf(cap, sizeof(cap), "Chat - 9+ new");
+		else snprintf(cap, sizeof(cap), "Chat - %d new", unread);
+		col = 0xffffe080;
+	} else {
+		snprintf(cap, sizeof(cap), "Players & Chat");
+		col = 0xffaaaaaa;
+	}
+	int cx = bJoin.x + bJoin.width / 2;
+	int cy = bJoin.y + bJoin.height + 2;
+	drawCenteredString(font, cap, cx, cy, col);
 }
 
 void StartMenuScreen::_updateLicense()

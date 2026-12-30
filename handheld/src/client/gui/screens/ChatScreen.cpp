@@ -1,24 +1,151 @@
 #include "ChatScreen.h"
-#include "DialogDefinitions.h"
 #include "../Gui.h"
+#include "../Font.h"
 #include "../../Minecraft.h"
+#include "../../player/LocalPlayer.h"
+#include "../../User.h"
 #include "../../../AppPlatform.h"
-#include "../../../platform/log.h"
+#include "../../../platform/time.h"
+#include "../../../platform/input/Keyboard.h"
+#include "../../../platform/input/Mouse.h"
+#include "../../../network/RakNetInstance.h"
+#include "../../../network/packet/MessagePacket.h"
 
-void ChatScreen::init() {
-	minecraft->platform()->createUserInput(DialogDefinitions::DIALOG_NEW_CHAT_MESSAGE);
+static const int ID_CHAT_SEND  = 1;
+static const int ID_CHAT_CLOSE = 2;
+
+ChatScreen::ChatScreen()
+:	tInput(10, ""),
+	bSend(ID_CHAT_SEND, "Send"),
+	bClose(ID_CHAT_CLOSE, "X"),
+	_openedAt(0.0)
+{
+	tInput.placeholder = "Type a message...";
+	tInput.maxLength = 100;
+}
+
+ChatScreen::~ChatScreen()
+{
+}
+
+void ChatScreen::init()
+{
+	_openedAt = getTimeS();
+	buttons.push_back(&bSend);
+	buttons.push_back(&bClose);
+	textBoxes.push_back(&tInput);
+	tInput.setFocus(minecraft);
+}
+
+void ChatScreen::removed()
+{
+	tInput.loseFocus(minecraft);
+}
+
+void ChatScreen::setupPositions()
+{
+	const int barH = 18;
+	const int y = height - barH - 4;
+	const int closeW = 18;
+	const int sendW = 40;
+	const int gap = 3;
+
+	bClose.width = closeW;
+	bClose.height = barH;
+	bClose.x = width - 4 - closeW;
+	bClose.y = y;
+
+	bSend.width = sendW;
+	bSend.height = barH;
+	bSend.x = bClose.x - gap - sendW;
+	bSend.y = y;
+
+	tInput.x = 4;
+	tInput.y = y;
+	tInput.w = bSend.x - gap - 4;
+	if (tInput.w < 60) tInput.w = 60;
+	tInput.h = barH;
+}
+
+void ChatScreen::closeChat()
+{
+	tInput.loseFocus(minecraft);
+	minecraft->setScreen(NULL);
+}
+
+void ChatScreen::submitMessage()
+{
+	std::string msg = tInput.text;
+	while (!msg.empty() && msg[0] == ' ') msg.erase(0, 1);
+	while (!msg.empty() && msg[msg.size() - 1] == ' ') msg.erase(msg.size() - 1, 1);
+
+	if (!msg.empty()) {
+		std::string sender = (minecraft->player && !minecraft->player->name.empty())
+			? minecraft->player->name
+			: (minecraft->user ? minecraft->user->name : std::string("Steve"));
+
+		if (minecraft->raknetInstance && !minecraft->raknetInstance->isServer()) {
+			MessagePacket packet(msg.c_str());
+			minecraft->raknetInstance->send(packet);
+		} else {
+			std::string formatted = "<" + sender + "> " + msg;
+			minecraft->gui.addMessage(formatted);
+			if (minecraft->raknetInstance && minecraft->raknetInstance->isServer()) {
+				MessagePacket packet(formatted.c_str());
+				minecraft->raknetInstance->send(packet);
+			}
+		}
+	}
+	closeChat();
+}
+
+void ChatScreen::buttonClicked(Button* button)
+{
+	if (button->id == ID_CHAT_SEND) {
+		submitMessage();
+	} else if (button->id == ID_CHAT_CLOSE) {
+		closeChat();
+	}
+}
+
+void ChatScreen::mouseClicked(int x, int y, int buttonNum)
+{
+	if (buttonNum == MouseAction::ACTION_LEFT && y < height - 26) {
+		closeChat();
+		return;
+	}
+	Screen::mouseClicked(x, y, buttonNum);
+}
+
+void ChatScreen::keyPressed(int eventKey)
+{
+	if (eventKey == Keyboard::KEY_RETURN) {
+		submitMessage();
+		return;
+	}
+	if (eventKey == Keyboard::KEY_ESCAPE) {
+		closeChat();
+		return;
+	}
+	Screen::keyPressed(eventKey);
+}
+
+void ChatScreen::keyboardNewChar(char inputChar)
+{
+	// Opening chat with 'T' delivers SDL_TEXTINPUT('t') right after SDL_KEYDOWN.
+	if (getTimeS() - _openedAt < 0.08) return;
+	Screen::keyboardNewChar(inputChar);
+}
+
+bool ChatScreen::handleBackEvent(bool isDown)
+{
+	if (!isDown) closeChat();
+	return true;
 }
 
 void ChatScreen::render(int xm, int ym, float a)
 {
-	int status = minecraft->platform()->getUserInputStatus();
-	if (status > -1) {
-		if (status == 1) {
-			std::vector<std::string> v = minecraft->platform()->getUserInput();
-			if (v.size() && v[0].length() > 0)
-				minecraft->gui.addMessage(v[0]);
-		}
-
-		minecraft->setScreen(NULL);
-	}
+	// Subtle dark strip behind the input bar so the live world stays visible above.
+	fill(0, height - 26, width, height, 0x90000000);
+	Screen::render(xm, ym, a);
 }

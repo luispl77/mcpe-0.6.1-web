@@ -80,6 +80,20 @@ public:
 	void stopListingPlayers();
 	std::string playerRecords();
 
+	void startSocialSummary();
+	void stopSocialSummary();
+	int socialOnlineCount();
+	int socialTotalAccounts();
+	int socialUnreadChatCount();
+
+	void startLobbyChat();
+	void stopLobbyChat();
+	void markLobbyChatSeen();
+	std::string lobbyChatRecords();
+	void sendLobbyChat(const std::string& text);
+	int lobbyChatSendStatus();
+	std::string lobbyChatSendError();
+
 	BinaryBlob readAssetFile(const std::string& filename);
 	TextureData loadTexture(const std::string& filename_, bool textureFolder);
 	void saveScreenshot(const std::string& filename, int glWidth, int glHeight);

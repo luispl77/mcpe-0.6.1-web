@@ -6,6 +6,7 @@
 #include "../raknet/RakNetTypes.h"
 #include "../world/level/LevelListener.h"
 #include <vector>
+#include <map>
 
 class Minecraft;
 class Level;
@@ -36,6 +37,7 @@ public:
 	void onReady_RequestedChunks(const RakNet::RakNetGUID& source);
 
 	virtual void handle(const RakNet::RakNetGUID& source, LoginPacket* packet);
+	virtual void handle(const RakNet::RakNetGUID& source, MessagePacket* packet);
 	virtual void handle(const RakNet::RakNetGUID& source, ReadyPacket* packet);
 	virtual void handle(const RakNet::RakNetGUID& source, MovePlayerPacket* packet);
 	//virtual void handle(const RakNet::RakNetGUID& source, PlaceBlockPacket* packet);
@@ -76,6 +78,7 @@ private:
 	RakNet::RakPeerInterface*	rakPeer;
 
 	std::vector<Player*> _pendingPlayers;
+	std::map<RakNet::RakNetGUID, double> _lastChatTime;
 	bool _allowIncoming;
 };
 

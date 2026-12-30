@@ -1,6 +1,7 @@
 #include "Gui.h"
 #include "Font.h"
 #include "screens/IngameBlockSelectionScreen.h"
+#include "Screen.h"
 #include "../Minecraft.h"
 #include "../player/LocalPlayer.h"
 #include "../renderer/Tesselator.h"
@@ -41,7 +42,7 @@ Gui::Gui(Minecraft* minecraft)
 	_numSlots(4),
 	_currentDropTicks(-1),
 	_currentDropSlot(-1),
-	MAX_MESSAGE_WIDTH(240),
+	MAX_MESSAGE_WIDTH(200),
 	itemNameOverlayTime(2)
 {
 	glGenBuffers2(1, &_inventoryRc.vboId);
@@ -109,8 +110,8 @@ void Gui::render(float a, bool mouseFree, int xMouse, int yMouse) {
 		font->drawShadow("Demo version", 2, 0 + 2, 0xffffffff);
 	#endif /*APPLE_DEMO_PROMOTION*/
 	glEnable(GL_BLEND);
-	unsigned int max = 10;
-    bool isChatting = false;
+	bool isChatting = (minecraft->screen != NULL && minecraft->screen->isChatScreen());
+	unsigned int max = isChatting ? 12 : 6;
 	renderChatMessages(screenHeight, max, isChatting, font);
 #if !defined(RPI)
 	renderOnSelectItemNameText(screenWidth, font, ySlot);
@@ -686,7 +687,10 @@ void Gui::renderChatMessages( const int screenHeight, unsigned int max, bool isC
 	//        glTranslatef2(0, screenHeight - 48, 0);
 	//        // glScalef2(1.0f / ssc.scale, 1.0f / ssc.scale, 1);
 	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-	int baseY = screenHeight - 48;
+	const int screenWidth = (int)(minecraft->width * InvGuiScale);
+	int boxW = MAX_MESSAGE_WIDTH;
+	if (boxW > screenWidth - 8) boxW = screenWidth - 8;
+	int baseY = isChatting ? (screenHeight - 38) : (screenHeight - 44);
 	for (unsigned int i = 0; i < guiMessages.size() && i < max; i++) {
 		if (guiMessages.at(i).ticks < 20 * 10 || isChatting) {
 			float t = guiMessages.at(i).ticks / (20 * 10.0f);
@@ -699,10 +703,11 @@ void Gui::renderChatMessages( const int screenHeight, unsigned int max, bool isC
 			if (isChatting) alpha = 255;
 
 			if (alpha > 0) {
-				const float x = 2;
+				const float x = 4;
 				const float y = (float)(baseY - i * 9);
+				if (y < 6) break;
 				std::string msg = guiMessages.at(i).message;
-				this->fill(x, y - 1, x + MAX_MESSAGE_WIDTH, y + 8, (alpha / 2) << 24);
+				this->fill(x - 2, y - 1, x + boxW, y + 8, (alpha / 2) << 24);
 				glEnable(GL_BLEND);
 
 				font->drawShadow(msg, x, y, 0xffffff + (alpha << 24));

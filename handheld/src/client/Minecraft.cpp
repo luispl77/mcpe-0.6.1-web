@@ -91,6 +91,7 @@
 #include "gamemode/CreatorMode.h"
 #ifndef STANDALONE_SERVER
 #include "gui/screens/ArmorScreen.h"
+#include "gui/screens/ChatScreen.h"
 #endif
 #include "../world/level/levelgen/synth/ImprovedNoise.h"
 #ifndef STANDALONE_SERVER
@@ -875,6 +876,9 @@ void Minecraft::tickInput() {
 
 				if (key == Keyboard::KEY_G)
 					setScreen(new ArmorScreen());
+
+				if (key == Keyboard::KEY_T || key == Keyboard::KEY_RETURN)
+					setScreen(new ChatScreen());
 			#endif
 			#if defined(WIN32)
 				if (key == Keyboard::KEY_F) {
