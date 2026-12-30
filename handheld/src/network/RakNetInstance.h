@@ -58,6 +58,7 @@ public:
 	virtual bool isMyLocalGuid(const RakNet::RakNetGUID& guid) { return true; }
     
 	virtual void runEvents(NetEventCallback* callback) {}
+	virtual void flush() {}
     
 	virtual void send(Packet& packet) {}
 	virtual void send(const RakNet::RakNetGUID& guid, Packet& packet) {}

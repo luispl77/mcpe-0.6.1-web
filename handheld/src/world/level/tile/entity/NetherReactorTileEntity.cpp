@@ -145,7 +145,7 @@ void NetherReactorTileEntity::spawnItem() {
 	}
 	ItemEntity* item = new ItemEntity(level, itemPosition.x, itemPosition.y, itemPosition.z, getSpawnItem());
 
-	item->throwTime = 10;
+	item->throwTime = 2;
 	item->age = item->getLifeTime() - SharedConstants::TicksPerSecond * 30;
 	level->addEntity(item);
 }

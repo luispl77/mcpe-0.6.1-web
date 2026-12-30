@@ -48,7 +48,7 @@ void ServerSideNetworkHandler::tileChanged(int x, int y, int z)
 	UpdateBlockPacket packet(x, y, z, level->getTile(x, y, z), level->getData(x, y, z));
 	RakNet::BitStream bitStream;
 	packet.write(&bitStream);
-	rakPeer->Send(&bitStream, HIGH_PRIORITY, RELIABLE_ORDERED, 0, RakNet::UNASSIGNED_SYSTEM_ADDRESS, true);
+	rakPeer->Send(&bitStream, IMMEDIATE_PRIORITY, RELIABLE_ORDERED, 0, RakNet::UNASSIGNED_SYSTEM_ADDRESS, true);
 }
 
 Packet* ServerSideNetworkHandler::getAddPacketFromEntity( Entity* entity ) {

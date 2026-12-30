@@ -26,7 +26,7 @@ bool HoeItem::useOn( ItemInstance* itemInstance, Player* player, Level* level, i
 			float yo = level->random.nextFloat() * s + (1 - s) * 2.5f;
 			float zo = level->random.nextFloat() * s + (1 - s) * 0.5f;
 			ItemEntity* item = new ItemEntity(level, float(x) + xo, float(y) + yo, float(z) + zo, ItemInstance(Item::seeds_wheat));
-			item->throwTime = 10;
+			item->throwTime = 2;
 			level->addEntity(item);
 		}
 		return true;

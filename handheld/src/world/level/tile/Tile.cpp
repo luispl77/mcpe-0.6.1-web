@@ -465,7 +465,7 @@ void Tile::spawnResources(Level* level, int x, int y, int z, int data, float odd
         float yo = level->random.nextFloat() * s + (1 - s) * 0.5f;
         float zo = level->random.nextFloat() * s + (1 - s) * 0.5f;
 		ItemEntity* item = new ItemEntity(level, x + xo, y + yo, z + zo, ItemInstance(type, 1, getSpawnResourcesAuxValue(data)));
-        item->throwTime = 10;
+        item->throwTime = 2;
         level->addEntity(item);
     }
 }
@@ -484,7 +484,7 @@ void Tile::popResource(Level* level, int x, int y, int z, const ItemInstance& it
 	float zo = level->random.nextFloat() * s + (1 - s) * 0.5f;
 
 	ItemEntity* item = new ItemEntity(level, x + xo, y + yo, z + zo, itemInstance);
-	item->throwTime = 10;
+	item->throwTime = 2;
 	level->addEntity(item);
 }
 

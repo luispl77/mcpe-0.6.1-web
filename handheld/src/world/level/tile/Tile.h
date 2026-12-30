@@ -338,6 +338,7 @@ public:
 	virtual Tile* setDescriptionId(const std::string& id);
 
     virtual void triggerEvent(Level* level, int x, int y, int z, int b0, int b1) {}
+    int getPredictedDropAux(int data) { return getSpawnResourcesAuxValue(data); }
 
 protected:
     virtual Tile* setSoundType(const SoundType& soundType);

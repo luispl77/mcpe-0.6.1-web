@@ -85,6 +85,7 @@ public:
 	    replaces the update thread -- without it Connect() and Send() sit in the
 	    buffered-command queues for ever and nothing times out or resends. */
 	virtual void runEvents(NetEventCallback* callback);
+	virtual void flush();
 
 	virtual void send(Packet& packet);
 	virtual void send(const RakNet::RakNetGUID& guid, Packet& packet);

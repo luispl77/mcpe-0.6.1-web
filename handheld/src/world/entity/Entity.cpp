@@ -912,7 +912,7 @@ ItemEntity* Entity::spawnAtLocation(ItemInstance* itemInstance, float yOffs) {
 		itemInstance = NULL;
 	}
 
-	ie->throwTime = 10;
+	ie->throwTime = 2;
 	level->addEntity(ie);
 	return ie;
 }

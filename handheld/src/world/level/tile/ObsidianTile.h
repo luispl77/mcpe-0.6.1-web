@@ -52,7 +52,7 @@ private:
         float yo = level->random.nextFloat() * s + (1 - s) * 0.5;
         float zo = level->random.nextFloat() * s + (1 - s) * 0.5;
         ItemEntity* item = new ItemEntity(level, x + xo, y + yo, z + zo, new ItemInstance(id));
-        item->throwTime = 10;
+        item->throwTime = 2;
         level->addEntity(item);
     }*/
 };

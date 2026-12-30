@@ -543,6 +543,9 @@ void Minecraft::update() {
 	int toTick = timer.ticks;
 	for (int i = 0; i < toTick; ++i, ++ticks)
 		tick(i, toTick-1);
+	if (toTick > 0 && raknetInstance) {
+		raknetInstance->flush();
+	}
 
 	TIMER_POP_PUSH("updatelights");
 	if (level && !isGeneratingLevel) {

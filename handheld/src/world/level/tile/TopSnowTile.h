@@ -56,7 +56,7 @@ public:
 		float yo = level->random.nextFloat() * s + (1 - s) * 0.5f;
 		float zo = level->random.nextFloat() * s + (1 - s) * 0.5f;
 		ItemEntity* item = new ItemEntity(level, x + xo, y + yo, z + zo, ItemInstance(type, 1, 0));
-		item->throwTime = 10;
+		item->throwTime = 2;
 		level->addEntity(item);
 		level->setTile(x, y, z, 0);
 	}

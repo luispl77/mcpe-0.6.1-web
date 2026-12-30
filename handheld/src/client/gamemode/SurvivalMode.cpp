@@ -7,6 +7,12 @@
 #endif
 #include "../../world/level/Level.h"
 #include "../../world/entity/player/Abilities.h"
+#ifndef STANDALONE_SERVER
+#include "../../world/entity/item/ItemEntity.h"
+#include "../../world/level/tile/LeafTile.h"
+#include "../../world/level/tile/FireTile.h"
+#include "../multiplayer/MultiPlayerLevel.h"
+#endif
 
 SurvivalMode::SurvivalMode( Minecraft* minecraft )
 :	super(minecraft),
@@ -71,6 +77,39 @@ bool SurvivalMode::destroyBlock( int x, int y, int z, int face ) {
 	if (changed && couldDestroy) {
 		ItemInstance instance(t, 1, data);
 		Tile::tiles[t]->playerDestroy(minecraft->level, minecraft->player, x, y, z, data);
+#ifndef STANDALONE_SERVER
+		// Predict deterministic 1-item drops immediately on multiplayer clients so items
+		// pop out at t=0ms; ClientSideNetworkHandler seamlessly adopts this entity when
+		// the authoritative AddItemEntityPacket arrives.
+		if (minecraft->level && minecraft->level->isClientSide && t > 0 && Tile::tiles[t]) {
+			Tile* tile = Tile::tiles[t];
+			bool skip = (tile == (Tile*)Tile::leaves || tile == Tile::tallgrass || tile == Tile::gravel ||
+			             tile == Tile::crops || tile == Tile::melonStem || tile == Tile::web ||
+			             tile == Tile::ice || tile == Tile::snow || tile == Tile::topSnow ||
+			             tile == Tile::bed || tile == Tile::door_wood || tile == Tile::door_iron ||
+			             tile == Tile::glass || tile == Tile::thinGlass || tile == Tile::redStoneOre ||
+			             tile == Tile::redStoneOre_lit || tile == Tile::lapisOre || tile == Tile::clay ||
+			             tile == Tile::lightGem || tile == Tile::bookshelf || tile == Tile::tnt ||
+			             tile == (Tile*)Tile::fire ||
+			             tile == Tile::sign || tile == Tile::wallSign || tile == Tile::torch);
+			if (!skip) {
+				int dropId = tile->getResource(data, &minecraft->level->random);
+				int dropCount = tile->getResourceCount(&minecraft->level->random);
+				if (dropId > 0 && dropCount == 1) {
+					static int nextPredId = -100000;
+					if (--nextPredId < -199999) nextPredId = -100000;
+					ItemEntity* ghost = new ItemEntity(
+					    minecraft->level, x + 0.5f, y + 0.5f, z + 0.5f,
+					    ItemInstance(dropId, 1, tile->getPredictedDropAux(data)));
+					ghost->xd = 0.0f;
+					ghost->yd = 0.2f;
+					ghost->zd = 0.0f;
+					ghost->setLifeTime(15);
+					((MultiPlayerLevel*)minecraft->level)->putEntity(nextPredId, ghost);
+				}
+			}
+		}
+#endif
 	}
 	return changed;
 }

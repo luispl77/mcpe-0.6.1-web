@@ -27,6 +27,7 @@ public:
 	bool isItemEntity();
 	int getEntityTypeId() const;
 	int getLifeTime() const;
+	void setLifeTime(int t) { lifeTime = t; }
 protected:
 	void burn(int dmg);
 

@@ -5,7 +5,7 @@
 #include "packet/PacketInclude.h"
 
 Packet::Packet()
-:	priority(HIGH_PRIORITY),
+:	priority(IMMEDIATE_PRIORITY),
 	reliability(RELIABLE_ORDERED)
 {}
 

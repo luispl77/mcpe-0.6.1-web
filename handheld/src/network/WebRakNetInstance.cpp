@@ -493,6 +493,12 @@ void WebRakNetInstance::runEvents(NetEventCallback* callback)
 	}
 }
 
+void WebRakNetInstance::flush()
+{
+	if (_peer)
+		asRakPeer(_peer)->RunUpdateCycleOnce();
+}
+
 void WebRakNetInstance::send(Packet& packet)
 {
 	RakNet::BitStream bitStream;

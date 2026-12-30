@@ -356,7 +356,33 @@ void ClientSideNetworkHandler::handle(const RakNet::RakNetGUID& source, AddItemE
 	entity->xd = packet->xa();
 	entity->yd = packet->ya();
 	entity->zd = packet->za();
-	//LOGI("item-entity @ client: %f, %f, %f\n", entity->xd, entity->yd, entity->zd);
+
+	// Reconcile any client-predicted drop spawned when the player broke this block
+	ItemEntity* bestGhost = NULL;
+	float bestDistSq = 4.0f;
+	for (unsigned int i = 0; i < level->entities.size(); ++i) {
+		Entity* e = level->entities[i];
+		if (!e || e->removed || e->entityId > -100000 || !e->isItemEntity()) continue;
+		ItemEntity* g = (ItemEntity*)e;
+		if (g->item.id != packet->itemId) continue;
+		float dx = g->x - packet->x, dy = g->y - packet->y, dz = g->z - packet->z;
+		float d2 = dx * dx + dy * dy + dz * dz;
+		if (d2 < bestDistSq) {
+			bestDistSq = d2;
+			bestGhost = g;
+		}
+	}
+	if (bestGhost) {
+		if (bestDistSq < 0.85f * 0.85f) {
+			entity->setPos(bestGhost->x, bestGhost->y, bestGhost->z);
+			entity->xo = bestGhost->xo; entity->yo = bestGhost->yo; entity->zo = bestGhost->zo;
+			entity->xd = bestGhost->xd; entity->yd = bestGhost->yd; entity->zd = bestGhost->zd;
+			entity->yRot = bestGhost->yRot;
+			entity->bobOffs = bestGhost->bobOffs;
+			entity->age = bestGhost->age;
+		}
+		mpcast(level)->removeEntity(bestGhost->entityId);
+	}
 
 	mpcast(level)->putEntity(packet->id, entity);
 }

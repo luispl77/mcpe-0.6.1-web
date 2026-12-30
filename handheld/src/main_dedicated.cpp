@@ -135,9 +135,11 @@ int main(int numArguments, char* pszArgs[]) {
 				if (lvl->getChunkSource()) lvl->getChunkSource()->saveAll(true);
 			}
 		}
-		// 5ms sleep keeps incoming RakNet packet latency low while Timer(20)
-		// maintains exact 20Hz simulation ticks.
-		usleep(5 * 1000);
+		// 1ms sleep while players are online keeps incoming RakNet latency minimal;
+		// sleep longer when idle while Timer(20) keeps exact 20Hz simulation ticks.
+		Level* activeLvl = ((MAIN_CLASS*)g_app)->level;
+		bool hasPlayers = activeLvl && !activeLvl->players.empty();
+		usleep(hasPlayers ? 1000 : 20000);
 	}
 	{
 		Level* lvl = ((MAIN_CLASS*)g_app)->level;
