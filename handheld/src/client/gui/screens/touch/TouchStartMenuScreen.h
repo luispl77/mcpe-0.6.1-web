@@ -28,31 +28,26 @@ public:
 	void render(int xm, int ym, float a);
 
 	void buttonClicked(Button* button);
+	virtual void mouseClicked(int x, int y, int buttonNum);
+	virtual void mouseReleased(int x, int y, int buttonNum);
 	bool handleBackEvent(bool isDown);
 	bool isInGameScreen();
 private:
 	void _updateLicense();
+	void _syncModalUi();
+	int _hitSubtleControl(int x, int y) const;
+	void _drawSpeakerIcon(int x, int y, bool on, bool hovered);
 	
 	LargeImageButton bHost;
 	LargeImageButton bJoin;
 	LargeImageButton bOptions;
-	void _syncInstallUi();
-
 	TButton bTest;
-	TButton bMusic;
-	TButton bDiscord;
-	TButton bInstall;
-	TButton bDismissInstall;
 	TButton bInstallClose;
 	BuyButton bBuy;
 	float _savedMusicVol;
 	bool _canInstall;
-	bool _installDismissed;
 	bool _showInstallModal;
-	int _installBarX;
-	int _installBarY;
-	int _installBarW;
-	int _installBarH;
+	int _pressedSubtle;
 
 	std::string copyright;
 	int copyrightPosX;

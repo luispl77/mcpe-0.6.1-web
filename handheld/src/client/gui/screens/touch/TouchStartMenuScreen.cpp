@@ -23,6 +23,7 @@
 #include "../SimpleChooseLevelScreen.h"
 #include "../AccountScreen.h"
 #include "../CreateServerScreen.h"
+#include "../../../sound/SoundEngine.h"
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
 #endif
@@ -96,19 +97,11 @@ StartMenuScreen::StartMenuScreen()
 	bOptions( 4, "Options"),
 	bBuy(     5),
 	bTest(    9, "Create"),
-	bMusic(  10, "Music: On"),
-	bDiscord(11, "Discord"),
-	bInstall(12, "Install"),
-	bDismissInstall(13, "X"),
 	bInstallClose(14, "Got it"),
 	_savedMusicVol(1.0f),
 	_canInstall(false),
-	_installDismissed(false),
 	_showInstallModal(false),
-	_installBarX(0),
-	_installBarY(0),
-	_installBarW(0),
-	_installBarH(24)
+	_pressedSubtle(0)
 {
 	ImageDef def;
 	bJoin.width = 75;
@@ -136,10 +129,6 @@ void StartMenuScreen::init()
 	buttons.push_back(&bHost);
 	buttons.push_back(&bJoin);
 	buttons.push_back(&bOptions);
-	buttons.push_back(&bMusic);
-	buttons.push_back(&bDiscord);
-	buttons.push_back(&bInstall);
-	buttons.push_back(&bDismissInstall);
 	buttons.push_back(&bInstallClose);
     
     //buttons.push_back(&bTest);
@@ -186,13 +175,10 @@ void StartMenuScreen::init()
 		}
 	}
 	bJoin.active = bHost.active = bOptions.active = false;
-	bMusic.active = true;
-	bMusic.msg = (minecraft->options.music > 0.0f) ? "Music: On" : "Music: Off";
 	if (minecraft->options.music > 0.05f) _savedMusicVol = minecraft->options.music;
-	bDiscord.active = true;
-	bDiscord.visible = true;
 	_showInstallModal = false;
-	_syncInstallUi();
+	_pressedSubtle = 0;
+	_syncModalUi();
 }
 
 void StartMenuScreen::setupPositions() {
@@ -221,38 +207,18 @@ void StartMenuScreen::setupPositions() {
     
     bTest.x = 4;
     bTest.y = height - bTest.height - 4;
-    bMusic.width = 66;
-    bMusic.height = 22;
-    bMusic.x = width - bMusic.width - 6;
-    bMusic.y = 6;
-    bDiscord.width = 66;
-    bDiscord.height = 22;
-    bDiscord.x = 6;
-    bDiscord.y = 6;
-    _syncInstallUi();
 
 	copyrightPosX = width - minecraft->font->width(copyright) - 1;
 	versionPosX = (width - minecraft->font->width(version)) / 2;// - minecraft->font->width(version) - 2;
+	_syncModalUi();
 }
 
-void StartMenuScreen::_syncInstallUi() {
+void StartMenuScreen::_syncModalUi() {
 #ifdef __EMSCRIPTEN__
 	_canInstall = EM_ASM_INT({ return (window.mcpePwa && window.mcpePwa.canShow()) ? 1 : 0; }) != 0;
-	_installDismissed = EM_ASM_INT({ return (window.mcpePwa && window.mcpePwa.dismissed()) ? 1 : 0; }) != 0;
 #else
 	_canInstall = false;
-	_installDismissed = true;
 #endif
-	int availTop = bHost.y + bHost.height + 2;
-	int availBot = height - 11;
-	int availH = availBot - availTop;
-	_installBarH = (availH >= 28) ? 24 : 20;
-	_installBarW = width - 16;
-	if (_installBarW > 256) _installBarW = 256;
-	_installBarX = (width - _installBarW) / 2;
-	_installBarY = availTop + (availH - _installBarH) / 2;
-	if (_installBarY < availTop) _installBarY = availTop;
-
 	if (_showInstallModal) {
 		int dlgH = 98;
 		int dlgY = (height - dlgH) / 2;
@@ -263,62 +229,124 @@ void StartMenuScreen::_syncInstallUi() {
 		bInstallClose.visible = true;
 		bInstallClose.active = true;
 		bHost.active = bJoin.active = bOptions.active = false;
-		bMusic.active = bDiscord.active = false;
-		bInstall.visible = bInstall.active = false;
-		bDismissInstall.visible = bDismissInstall.active = false;
+	} else {
+		bInstallClose.visible = false;
+		bInstallClose.active = false;
+	}
+}
+
+int StartMenuScreen::_hitSubtleControl(int x, int y) const {
+	if (_showInstallModal || !minecraft || !minecraft->font) return 0;
+	// 1 = top-right speaker (music mute)
+	if (x >= width - 26 && x <= width - 2 && y >= 2 && y <= 22) return 1;
+	// 2 = top-left subtle Discord link
+	int dw = minecraft->font->width("Discord");
+	if (x >= 2 && x <= 6 + dw + 6 && y >= 2 && y <= 22) return 2;
+	// 3 = bottom-center subtle Add to Home Screen link
+	if (_canInstall) {
+		int iw = minecraft->font->width("Add to Home Screen");
+		int ix = (width - iw) / 2;
+		int iy = height - 21;
+		if (x >= ix - 6 && x <= ix + iw + 6 && y >= iy - 4 && y <= iy + 11) return 3;
+	}
+	return 0;
+}
+
+void StartMenuScreen::_drawSpeakerIcon(int x, int y, bool on, bool hovered) {
+	int sh = 0x90000000;
+	int fg = hovered ? 0xffffffff : (on ? 0xffcccccc : 0xff888888);
+	// Shadow (+1, +1)
+	fill(x + 1, y + 4, x + 4, y + 7, sh);
+	fill(x + 4, y + 3, x + 5, y + 8, sh);
+	fill(x + 5, y + 2, x + 7, y + 9, sh);
+	// Speaker body
+	fill(x + 0, y + 3, x + 3, y + 6, fg);
+	fill(x + 3, y + 2, x + 4, y + 7, fg);
+	fill(x + 4, y + 1, x + 6, y + 8, fg);
+	if (on) {
+		fill(x + 9, y + 4, x + 10, y + 7, sh);
+		fill(x + 11, y + 3, x + 12, y + 8, sh);
+		fill(x + 8, y + 3, x + 9, y + 6, fg);
+		fill(x + 10, y + 2, x + 11, y + 7, fg);
+	} else {
+		int xc = hovered ? 0xffff8888 : 0xffcc7777;
+		fill(x + 9, y + 4, x + 10, y + 5, sh);
+		fill(x + 11, y + 4, x + 12, y + 5, sh);
+		fill(x + 10, y + 5, x + 11, y + 6, sh);
+		fill(x + 9, y + 6, x + 10, y + 7, sh);
+		fill(x + 11, y + 6, x + 12, y + 7, sh);
+		fill(x + 8, y + 3, x + 9, y + 4, xc);
+		fill(x + 10, y + 3, x + 11, y + 4, xc);
+		fill(x + 9, y + 4, x + 10, y + 5, xc);
+		fill(x + 8, y + 5, x + 9, y + 6, xc);
+		fill(x + 10, y + 5, x + 11, y + 6, xc);
+	}
+}
+
+void StartMenuScreen::mouseClicked(int x, int y, int buttonNum) {
+	if (buttonNum == MouseAction::ACTION_LEFT) {
+		if (_showInstallModal) {
+			int dlgW = width - 24; if (dlgW > 246) dlgW = 246;
+			int dlgH = 98;
+			int dlgX = (width - dlgW) / 2;
+			int dlgY = (height - dlgH) / 2;
+			if (x < dlgX || x > dlgX + dlgW || y < dlgY || y > dlgY + dlgH) {
+				_showInstallModal = false;
+				_syncModalUi();
+				return;
+			}
+		} else {
+			_pressedSubtle = _hitSubtleControl(x, y);
+			if (_pressedSubtle != 0) return;
+		}
+	}
+	Screen::mouseClicked(x, y, buttonNum);
+}
+
+void StartMenuScreen::mouseReleased(int x, int y, int buttonNum) {
+	if (buttonNum == MouseAction::ACTION_LEFT && _pressedSubtle != 0) {
+		int hit = _hitSubtleControl(x, y);
+		int act = (_pressedSubtle == hit) ? hit : 0;
+		_pressedSubtle = 0;
+		if (act != 0) {
+			minecraft->soundEngine->playUI("random.click", 1, 1);
+			if (act == 1) {
+				if (minecraft->options.music > 0.0f) {
+					_savedMusicVol = minecraft->options.music;
+					minecraft->options.music = 0.0f;
+				} else {
+					minecraft->options.music = (_savedMusicVol > 0.05f) ? _savedMusicVol : 1.0f;
+				}
+				minecraft->options.save();
+			} else if (act == 2) {
+#ifdef __EMSCRIPTEN__
+				EM_ASM({ if (window.mcpeOpenDiscord) window.mcpeOpenDiscord(); });
+#endif
+			} else if (act == 3) {
+#ifdef __EMSCRIPTEN__
+				int prompted = EM_ASM_INT({ return (window.mcpePwa && window.mcpePwa.install()) ? 1 : 0; });
+				if (!prompted) {
+					_showInstallModal = true;
+					_syncModalUi();
+				}
+#endif
+			}
+		}
 		return;
 	}
-
-	bInstallClose.visible = false;
-	bInstallClose.active = false;
-	bMusic.active = true;
-	bDiscord.active = true;
-
-	if (!_canInstall) {
-		bInstall.visible = false;
-		bInstall.active = false;
-		bDismissInstall.visible = false;
-		bDismissInstall.active = false;
-	} else if (!_installDismissed) {
-		int btnH = _installBarH - 4;
-		int btnY = _installBarY + 2;
-		bInstall.msg = "Install";
-		bInstall.width = 50;
-		bInstall.height = btnH;
-		bDismissInstall.width = btnH;
-		bDismissInstall.height = btnH;
-		bDismissInstall.x = _installBarX + _installBarW - btnH - 2;
-		bDismissInstall.y = btnY;
-		bInstall.x = bDismissInstall.x - bInstall.width - 3;
-		bInstall.y = btnY;
-		bInstall.visible = true;
-		bInstall.active = true;
-		bDismissInstall.visible = true;
-		bDismissInstall.active = true;
-	} else {
-		bInstall.msg = "Install App";
-		bInstall.width = 86;
-		bInstall.height = (_installBarH >= 24) ? 20 : 18;
-		bInstall.x = (width - bInstall.width) / 2;
-		bInstall.y = _installBarY + (_installBarH - bInstall.height) / 2;
-		bInstall.visible = true;
-		bInstall.active = true;
-		bDismissInstall.visible = false;
-		bDismissInstall.active = false;
-	}
+	Screen::mouseReleased(x, y, buttonNum);
 }
 
 void StartMenuScreen::tick() {
 	_updateLicense();
-	bMusic.msg = (minecraft->options.music > 0.0f) ? "Music: On" : "Music: Off";
-	_syncInstallUi();
+	_syncModalUi();
 }
 
 void StartMenuScreen::buttonClicked(::Button* button) {
 	if (_showInstallModal) {
 		if (button->id == bInstallClose.id) {
 			_showInstallModal = false;
-			_syncInstallUi();
+			_syncModalUi();
 		}
 		return;
 	}
@@ -357,41 +385,6 @@ void StartMenuScreen::buttonClicked(::Button* button) {
 	if (button->id == bOptions.id)
 	{
 		minecraft->setScreen(new OptionsScreen());
-	}
-	if (button->id == bMusic.id)
-	{
-		if (minecraft->options.music > 0.0f) {
-			_savedMusicVol = minecraft->options.music;
-			minecraft->options.music = 0.0f;
-		} else {
-			minecraft->options.music = (_savedMusicVol > 0.05f) ? _savedMusicVol : 1.0f;
-		}
-		bMusic.msg = (minecraft->options.music > 0.0f) ? "Music: On" : "Music: Off";
-		minecraft->options.save();
-	}
-	if (button->id == bDiscord.id)
-	{
-#ifdef __EMSCRIPTEN__
-		EM_ASM({ if (window.mcpeOpenDiscord) window.mcpeOpenDiscord(); });
-#endif
-	}
-	if (button->id == bInstall.id)
-	{
-#ifdef __EMSCRIPTEN__
-		int prompted = EM_ASM_INT({ return (window.mcpePwa && window.mcpePwa.install()) ? 1 : 0; });
-		if (!prompted) {
-			_showInstallModal = true;
-			_syncInstallUi();
-		}
-#endif
-	}
-	if (button->id == bDismissInstall.id)
-	{
-#ifdef __EMSCRIPTEN__
-		EM_ASM({ if (window.mcpePwa) window.mcpePwa.dismiss(); });
-#endif
-		_installDismissed = true;
-		_syncInstallUi();
 	}
 	if (button->id == bBuy.id)
 	{
@@ -440,15 +433,24 @@ void StartMenuScreen::render( int xm, int ym, float a )
 		drawString(font, copyright, copyrightPosX, height - 10, 0xffffff);
 		//patch->draw(t, 0, 20);
 	}
-	if (!_showInstallModal && _canInstall && !_installDismissed) {
-		int bx = _installBarX, by = _installBarY, bw = _installBarW, bh = _installBarH;
-		fill(bx, by, bx + bw, by + bh, 0xc81a1a1a);
-		fill(bx, by, bx + bw, by + 1, 0xff8b8b8b);
-		fill(bx, by, bx + 1, by + bh, 0xff8b8b8b);
-		fill(bx, by + bh - 1, bx + bw, by + bh, 0xff373737);
-		fill(bx + bw - 1, by, bx + bw, by + bh, 0xff373737);
-		std::string notice = (bw >= 248) ? "Play fullscreen: Add to Home" : "Add to Home Screen";
-		drawString(font, notice, bx + 7, by + (bh - 8) / 2, 0xffffa0);
+	int hover = _hitSubtleControl(xm, ym);
+	// Subtle top-right pixel speaker icon (Music mute toggle)
+	_drawSpeakerIcon(width - 18, 7, minecraft->options.music > 0.0f, hover == 1);
+	// Subtle top-left Discord text link
+	drawString(font, "Discord", 6, 7, (hover == 2) ? 0xffffffff : 0xffaaaaaa);
+	if (hover == 2) {
+		fill(6, 16, 6 + font->width("Discord"), 17, 0xffffffff);
+	}
+	// Subtle bottom-center Add to Home Screen text link (hidden when installed)
+	if (_canInstall) {
+		const char* lbl = "Add to Home Screen";
+		int iw = font->width(lbl);
+		int ix = (width - iw) / 2;
+		int iy = height - 21;
+		drawString(font, lbl, ix, iy, (hover == 3) ? 0xffffa0 : 0xffaaaaaa);
+		if (hover == 3) {
+			fill(ix, iy + 9, ix + iw, iy + 10, 0xffffa0);
+		}
 	}
 
 	Screen::render(xm, ym, a);
@@ -511,7 +513,7 @@ bool StartMenuScreen::handleBackEvent( bool isDown ) {
 	if (_showInstallModal) {
 		if (!isDown) {
 			_showInstallModal = false;
-			_syncInstallUi();
+			_syncModalUi();
 		}
 		return true;
 	}
