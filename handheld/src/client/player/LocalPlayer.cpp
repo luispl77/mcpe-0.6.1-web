@@ -158,7 +158,7 @@ void LocalPlayer::tick() {
 		if (level->isClientSide && !minecraft->isCreativeMode()
 		    && --sentInventoryDelay <= 0)
 		{
-			sentInventoryDelay = 40;
+			sentInventoryDelay = 10;
 			SendInventoryPacket report(this, false);
 			bool linksSame = true;
 			for (int i = 0; i < SendInventoryPacket::NumLinks; ++i)

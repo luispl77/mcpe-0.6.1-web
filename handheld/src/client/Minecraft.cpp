@@ -86,6 +86,7 @@
 #endif
 #include "../network/packet/AdventureSettingsPacket.h"
 #include "../network/packet/SetSpawnPositionPacket.h"
+#include "../network/packet/SendInventoryPacket.h"
 #include "../network/command/CommandServer.h"
 #include "gamemode/CreatorMode.h"
 #ifndef STANDALONE_SERVER
@@ -154,6 +155,7 @@ Minecraft::Minecraft()
 	lastTime(0),
 	ticksSinceLastUpdate(0),
 	gameMode(NULL),
+	_isCreativeMode(false),
 	mouseGrabbed(true),
 	_musicOn(false),
 	_musicVolume(-1.0f),
@@ -360,6 +362,10 @@ void Minecraft::leaveGame(bool renameLevel /*=false*/)
 	isGeneratingLevel = false;
 	bool saveLevel = level && (!level->isClientSide || renameLevel);
 
+	if (level && level->isClientSide && player && !isCreativeMode() && raknetInstance) {
+		SendInventoryPacket finalInv(player, false);
+		raknetInstance->send(finalInv);
+	}
 	raknetInstance->disconnect();
 	if (saveLevel) {
 		// If server or wanting to save level as client, save all unsaved chunks!

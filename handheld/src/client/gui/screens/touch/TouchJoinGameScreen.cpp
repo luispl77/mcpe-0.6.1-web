@@ -88,6 +88,19 @@ void AvailableGamesList::renderItem( int i, int x, int y, int h, Tesselator& t )
 		unsigned int pcolor = s.playerCount > 0 ? 0xff55ff55 : 0xff888888;
 		int pw = minecraft->font->width(ptext);
 		drawString(minecraft->font, ptext, (int)x1 - 24 - pw, y + 6, pcolor);
+
+		std::string otext;
+		unsigned int ocolor = 0xffaaaaaa;
+		if (s.isMine) {
+			otext = "Yours";
+			ocolor = 0xffffdd44;
+		} else if (!s.owner.empty()) {
+			otext = "by " + s.owner;
+		}
+		if (!otext.empty()) {
+			int ow = minecraft->font->width(otext);
+			drawString(minecraft->font, otext, (int)x1 - 24 - ow, y + 18, ocolor);
+		}
 	} else {
 		drawString(minecraft->font, s.name.C_String(), xx1, y + 8, color);
 	}
@@ -108,7 +121,7 @@ void AvailableGamesList::renderItem( int i, int x, int y, int h, Tesselator& t )
 //
 JoinGameScreen::JoinGameScreen()
 :	bJoin(    2, "Join"),
-	bSettings(5, "Settings"),
+	bSettings(5, "Edit / Pass"),
 	bDelete(  6, "Delete"),
 	bBack(    3, "Back"),
 	bCreate(  4, "New World"),
@@ -351,7 +364,17 @@ void JoinGameScreen::tick()
 		if (orgServerList[i].name.GetLength() > 0)
 			serverList.push_back(orgServerList[i]);
 
-	if (serverList.size() != gamesList->copiedServerList.size())
+	bool listChanged = (serverList.size() != gamesList->copiedServerList.size());
+	if (!listChanged) {
+		for (unsigned int i = 0; i < serverList.size(); ++i) {
+			if (!(serverList[i].address == gamesList->copiedServerList[i].address)) {
+				listChanged = true;
+				break;
+			}
+		}
+	}
+
+	if (listChanged)
 	{
 		// copy the currently selected item
 		PingedCompatibleServer selectedServer;
@@ -385,9 +408,11 @@ void JoinGameScreen::tick()
 #if defined(MC_WASM)
 					gamesList->copiedServerList[i].isDedicated = serverList[j].isDedicated;
 					gamesList->copiedServerList[i].isLocked    = serverList[j].isLocked;
+					gamesList->copiedServerList[i].isMine      = serverList[j].isMine;
 					gamesList->copiedServerList[i].playerCount = serverList[j].playerCount;
 					gamesList->copiedServerList[i].maxPlayers  = serverList[j].maxPlayers;
 					gamesList->copiedServerList[i].mode        = serverList[j].mode;
+					gamesList->copiedServerList[i].owner       = serverList[j].owner;
 #endif
 				}
 			}
@@ -398,17 +423,16 @@ void JoinGameScreen::tick()
 	const bool haveSelection = isIndexValid(selected);
 	bJoin.active = haveSelection;
 
-	/* Whether the selection is a world this browser made. Asked when the
-	 * selection moves rather than every frame -- it is a call out to the page,
-	 * and the answer cannot change while the same row stays picked. */
-	if (selected != _managedItem) {
-		_managedItem = selected;
-		_canManage = false;
-		if (haveSelection) {
-			const PingedCompatibleServer& s = gamesList->copiedServerList[selected];
-			if (s.isDedicated)
-				_canManage = minecraft->platform()->canManageServer(mcpeRouteOf(s.address));
-		}
+	// Recompute every tick so Edit / Pass and Delete enable immediately when
+	// ownership arrives or after signing in.
+	_managedItem = selected;
+	_canManage = false;
+	if (haveSelection) {
+		const PingedCompatibleServer& s = gamesList->copiedServerList[selected];
+#if defined(MC_WASM)
+		if (s.isDedicated)
+			_canManage = s.isMine || minecraft->platform()->canManageServer(mcpeRouteOf(s.address));
+#endif
 	}
 
 	// Greyed rather than gone: a fixed row of three that never moves is easier

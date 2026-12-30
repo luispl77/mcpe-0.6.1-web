@@ -614,9 +614,15 @@ void WebRakNetInstance::refresh()
 			? 16
 			: atoi(line.substr(t5 + 1, t6 == std::string::npos ? std::string::npos : t6 - t5 - 1).c_str());
 
+		const std::string::size_type t7 = (t6 == std::string::npos) ? std::string::npos : line.find('\t', t6 + 1);
+
 		const std::string mode = t6 == std::string::npos
 			? std::string()
-			: line.substr(t6 + 1);
+			: line.substr(t6 + 1, t7 == std::string::npos ? std::string::npos : t7 - t6 - 1);
+
+		const std::string owner = t7 == std::string::npos
+			? std::string()
+			: line.substr(t7 + 1);
 
 		// JoinGameScreen::tick drops entries with an empty name, so a player
 		// without one would silently never appear.
@@ -639,9 +645,11 @@ void WebRakNetInstance::refresh()
 		server.isSpecial = false;
 		server.isDedicated = (flags & 1) != 0;
 		server.isLocked    = (flags & 2) != 0;
+		server.isMine      = (flags & 4) != 0;
 		server.playerCount = playerCount;
 		server.maxPlayers  = maxPlayers > 0 ? maxPlayers : 16;
 		server.mode        = mode;
+		server.owner       = owner;
 		_servers.push_back(server);
 	}
 }

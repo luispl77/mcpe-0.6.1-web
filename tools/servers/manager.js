@@ -50,6 +50,7 @@ const LOBBY_PIDFILE = process.env.MCPE_LOBBY_PIDFILE || '';
  * written against, and a server that cannot get a port from it is a server that
  * does not start rather than one that lands somewhere unexpected. */
 const MAX_SERVERS  = Number(process.env.MCPE_MAX_SERVERS || 8);
+const MAX_AWAKE    = Number(process.env.MCPE_MAX_AWAKE || 24);
 const PORT_FIRST   = Number(process.env.MCPE_PORT_FIRST || 19150);
 const PORT_LAST    = Number(process.env.MCPE_PORT_LAST  || 19199);
 const MAX_BODY     = 1024;
@@ -348,8 +349,32 @@ function relay(stream, entry) {
 	});
 }
 
+function awakeEntries() {
+	const out = [];
+	for (const s of running.values()) if (s.child && !s.sleeping) out.push(s);
+	return out;
+}
+
+/* Keep resident mcpe_server processes bounded even when hundreds of worlds
+ * are registered: if spawning one more would exceed MAX_AWAKE, put the
+ * quietest empty world to sleep first. Never evict a world with players in it. */
+function ensureAwakeHeadroom(exceptId) {
+	while (awakeEntries().length >= MAX_AWAKE) {
+		let victim = null;
+		for (const s of running.values()) {
+			if (!s.child || s.sleeping || s.id === exceptId) continue;
+			if (Array.isArray(s.activePlayers) && s.activePlayers.length > 0) continue;
+			if (!victim || (s.seenAt || 0) < (victim.seenAt || 0)) victim = s;
+		}
+		if (!victim) break;
+		console.log('%s sleeping to stay within MAX_AWAKE (%d)', victim.id, MAX_AWAKE);
+		sleep(victim);
+	}
+}
+
 function start(entry) {
 	if (entry.child) return;   // already running, or still going down
+	ensureAwakeHeadroom(entry.id);
 	entry.sleeping = false;
 	entry.activePlayers = [];
 
@@ -490,6 +515,8 @@ const server = http.createServer((req, res) => {
 			service: NAME, version: VERSION,
 			purpose: 'starts and stops dedicated worlds for the Minecraft PE 0.6.1 web build',
 			servers: running.size, max: MAX_SERVERS,
+			awake: awakeEntries().length, maxAwake: MAX_AWAKE,
+			maxPerAccount: WORLDS_PER_ACCOUNT,
 			accounts: accounts.size
 		});
 
@@ -888,6 +915,7 @@ function restore() {
 	}
 	if (!Array.isArray(list)) return;
 
+	let startedCount = 0;
 	for (const entry of list) {
 		const id = typeof entry.id === 'string' ? entry.id.replace(/[^a-z0-9-]/g, '') : '';
 		const port = Number(entry.port);
@@ -905,12 +933,17 @@ function restore() {
 			passwordHash: typeof entry.passwordHash === 'string' ? entry.passwordHash : '',
 			ownerHash: typeof entry.ownerHash === 'string' ? entry.ownerHash : '',
 			ownerAccount: cleanUser(entry.ownerAccount),
-			activePlayers: []
+			activePlayers: [],
+			startedAt: 0,
+			seenAt: 0
 		};
 		running.set(id, restored);
-		try { start(restored); } catch (e) { running.delete(id); }
+		const wantAwake = entry.up !== false && (startedCount < MAX_AWAKE || id.startsWith('global-'));
+		if (wantAwake) {
+			try { start(restored); startedCount++; } catch (e) { running.delete(id); }
+		}
 	}
-	if (running.size) console.log('restored %d world(s)', running.size);
+	if (running.size) console.log('restored %d world(s) (%d awake)', running.size, startedCount);
 }
 
 loadAccounts();

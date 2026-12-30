@@ -315,6 +315,7 @@ const server = http.createServer((req, res) => {
 				// reads rows positionally and ignores this; it is for the page
 				// and for anybody reading the JSON to see the state at all.
 				up: !!s.up,
+				owner: s.ownerAccount || '',
 				players: s.players || [],
 				playerCount: s.players ? s.players.length : 0,
 				maxPlayers: s.maxPlayers || 16
@@ -397,14 +398,30 @@ const server = http.createServer((req, res) => {
 			const server = servers.get(Number(body.server) & 0x00ffffff);
 			if (!server) return send(res, 404, { error: 'no such server' });
 
+			if (unlocks(server, body.password)) {
+				if (!conn.unlocked) conn.unlocked = new Set();
+				conn.unlocked.add(server.route);
+				return send(res, 200, { ok: true });
+			}
+
+			// Allow the signed-in owner of a locked world to enter even if they forgot
+			// its password or switched browsers, verified against the manager.
+			if (server.ownerAccount && typeof body.accountToken === 'string' && body.accountToken) {
+				return verifyManagerAccount(body.accountToken, (user) => {
+					if (user && user === server.ownerAccount) {
+						if (!conn.unlocked) conn.unlocked = new Set();
+						conn.unlocked.add(server.route);
+						return send(res, 200, { ok: true, ownerBypass: true });
+					}
+					conn.tries = (conn.tries || 0) + 1;
+					if (conn.tries > 10) return send(res, 429, { error: 'too many attempts' });
+					return send(res, 403, { error: 'wrong password' });
+				});
+			}
+
 			conn.tries = (conn.tries || 0) + 1;
 			if (conn.tries > 10) return send(res, 429, { error: 'too many attempts' });
-
-			if (!unlocks(server, body.password)) return send(res, 403, { error: 'wrong password' });
-
-			if (!conn.unlocked) conn.unlocked = new Set();
-			conn.unlocked.add(server.route);
-			return send(res, 200, { ok: true });
+			return send(res, 403, { error: 'wrong password' });
 		});
 	}
 
@@ -634,6 +651,7 @@ function loadServers() {
 			port: port,
 			salt: clean(entry.salt, 64) || '',
 			passwordHash: clean(entry.passwordHash, 128) || '',
+			ownerAccount: clean(entry.ownerAccount, 32) || '',
 			// A world without a process is still on the board; a datagram for
 			// it is the signal to ask the manager for it back.
 			up: !(entry.up === false),
@@ -700,6 +718,32 @@ setInterval(() => {
 			tellSeen(s.id);
 		}
 }, Number(process.env.MCPE_LOBBY_SEEN_MS || 60000)).unref();
+
+/** Asks the manager which account holds this token, or '' on error/invalid. */
+function verifyManagerAccount(accountToken, cb) {
+	if (!MANAGER_URL || !accountToken) return cb('');
+	let done = false;
+	const finish = (u) => { if (!done) { done = true; cb(u || ''); } };
+	const body = Buffer.from(JSON.stringify({ token: accountToken }), 'utf8');
+	const req = http.request(MANAGER_URL + '/whoami', {
+		method: 'POST',
+		headers: { 'content-type': 'application/json', 'content-length': body.length },
+		timeout: 2500
+	}, (res) => {
+		const chunks = [];
+		res.on('data', (c) => chunks.push(c));
+		res.on('end', () => {
+			if (res.statusCode !== 200) return finish('');
+			try {
+				const data = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+				finish(clean(data && data.user, 32));
+			} catch (e) { finish(''); }
+		});
+	});
+	req.on('error', () => finish(''));
+	req.on('timeout', () => { req.destroy(); finish(''); });
+	req.end(body);
+}
 
 /** Whether this password opens this server. Empty hash means it is not locked. */
 function unlocks(server, password) {

@@ -6,7 +6,7 @@
 
 Packet::Packet()
 :	priority(HIGH_PRIORITY),
-	reliability(RELIABLE)
+	reliability(RELIABLE_ORDERED)
 {}
 
 Packet* MinecraftPackets::createPacket(int id)

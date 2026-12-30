@@ -1569,6 +1569,15 @@
         return '';
       },
 
+      ownerForRoute: function (route) {
+        for (var i = 0; i < others.length; i++)
+          if ((others[i].route >>> 0) === (route >>> 0) && others[i].dedicated)
+            return others[i].owner || '';
+        return '';
+      },
+
+      refreshNow: function () { refresh(); },
+
       routeForId: function (serverId) {
         if (!serverId) return 0;
         for (var i = 0; i < others.length; i++)
@@ -1599,10 +1608,11 @@
         var token = net ? net.token() : '';
         if (!url || !mine || !token) return Promise.resolve(false);
 
+        var acctTok = (window.mcpeAccounts && window.mcpeAccounts.token) ? window.mcpeAccounts.token() : '';
         return fetch(url + '/unlock', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ route: mine, token: token, server: route, password: password || '' })
+          body: JSON.stringify({ route: mine, token: token, server: route, password: password || '', accountToken: acctTok })
         }).then(function (r) {
           // Only on success: a wrong password leaves the door shut, and the
           // next attempt asks again rather than silently never arriving.
@@ -1635,15 +1645,34 @@
       },
 
       records: function () {
-        /* Columns: name, world, route, flags, playerCount, maxPlayers, mode.
-         * Tab-separated for C++03; older builds stop at column 3 or 4. */
-        return others.map(function (p) {
-          var flags = (p.dedicated ? 1 : 0) | (p.locked ? 2 : 0);
+        /* Columns: name, world, route, flags, playerCount, maxPlayers, mode, owner.
+         * flags bit 1 = dedicated, bit 2 = locked, bit 4 = owned by signed-in user/browser.
+         * Sort your own worlds first, then Global worlds, then active/other worlds. */
+        var isMineFn = (window.mcpeServers && window.mcpeServers.isMine) ? window.mcpeServers.isMine : null;
+        var sorted = others.slice().sort(function (a, b) {
+          var am = (a.dedicated && isMineFn && isMineFn(a.id, a.owner)) ? 1 : 0;
+          var bm = (b.dedicated && isMineFn && isMineFn(b.id, b.owner)) ? 1 : 0;
+          if (am !== bm) return bm - am;
+          var ad = a.dedicated ? 1 : 0;
+          var bd = b.dedicated ? 1 : 0;
+          if (ad !== bd) return bd - ad;
+          var ag = (a.id && a.id.indexOf('global-') === 0) ? 1 : 0;
+          var bg = (b.id && b.id.indexOf('global-') === 0) ? 1 : 0;
+          if (ag !== bg) return bg - ag;
+          var ac = typeof a.playerCount === 'number' ? a.playerCount : 0;
+          var bc = typeof b.playerCount === 'number' ? b.playerCount : 0;
+          if (ac !== bc) return bc - ac;
+          return String(a.name || '').localeCompare(String(b.name || ''));
+        });
+        return sorted.map(function (p) {
+          var mine = !!(p.dedicated && isMineFn && isMineFn(p.id, p.owner));
+          var flags = (p.dedicated ? 1 : 0) | (p.locked ? 2 : 0) | (mine ? 4 : 0);
           var count = typeof p.playerCount === 'number' ? p.playerCount : (Array.isArray(p.players) ? p.players.length : 0);
           var maxP  = typeof p.maxPlayers === 'number' ? p.maxPlayers : 16;
           var mode  = p.mode || '';
+          var owner = String(p.owner || '').replace(/[\t\r\n]/g, '');
           return (p.name || '') + '\t' + (p.world || '') + '\t' + ((p.route || 0) >>> 0) +
-                 '\t' + flags + '\t' + count + '\t' + maxP + '\t' + mode;
+                 '\t' + flags + '\t' + count + '\t' + maxP + '\t' + mode + '\t' + owner;
         }).join('\n');
       }
     };
@@ -1769,6 +1798,11 @@
         ? window.mcpeLobby.idForRoute(route) : '';
     }
 
+    function ownerForRoute(route) {
+      return (window.mcpeLobby && window.mcpeLobby.ownerForRoute)
+        ? window.mcpeLobby.ownerForRoute(route) : '';
+    }
+
     function owners() {
       try { return JSON.parse(localStorage.getItem(OWNERS_KEY) || '{}') || {}; }
       catch (e) { return {}; }
@@ -1888,6 +1922,7 @@
 
       /** The signed-in name, or '' -- which is the whole of "am I signed in". */
       name: function () { return me; },
+      token: function () { return tok; },
 
       /** Sign in, or make the account first. One call because it is one
           screen with two buttons, and everything after the first request is
@@ -1914,6 +1949,7 @@
           mine = [];
           keep();
           refreshMine();
+          if (window.mcpeLobby && window.mcpeLobby.refreshNow) window.mcpeLobby.refreshNow();
           authStatus = OK;
         }).catch(function () {
           authError = 'Could not reach the server list';
@@ -1934,8 +1970,9 @@
     };
 
     /** Whether this world is ours, either way round. */
-    function ownsWorld(id) {
+    function ownsWorld(id, owner) {
       if (!id) return false;
+      if (tok && me && owner && owner === me) return true;
       if (tok && mine.indexOf(id) >= 0) return true;
       return !!owners()[id];
     }
@@ -1967,6 +2004,7 @@
           last = body;
           if (body) remember(body.id, body.owner);
           if (body && tok) refreshMine();
+          if (body && window.mcpeLobby && window.mcpeLobby.refreshNow) window.mcpeLobby.refreshNow();
           status = body ? OK : CANCEL;
         }).catch(function () {
           // An unreachable manager is a refusal, not an exception: the screen
@@ -1992,16 +2030,20 @@
           the game calls this as the selection moves and buttons that appeared
           a beat after the row would be buttons you press by accident. What it
           reads is refreshed behind it. */
+      isMine: function (id, owner) {
+        return ownsWorld(id, owner);
+      },
+
       canManage: function (route) {
         if (tok && Date.now() - minedAt > 15000) refreshMine();
-        return ownsWorld(idForRoute(route));
+        return ownsWorld(idForRoute(route), ownerForRoute(route));
       },
 
       /** Stops a world and moves its directory aside. Same fire-and-poll shape
           as create(), because the screen that calls it polls the same way. */
       remove: function (route) {
         var id = idForRoute(route);
-        if (!url || !ownsWorld(id)) { status = CANCEL; return; }
+        if (!url || !ownsWorld(id, ownerForRoute(route))) { status = CANCEL; return; }
         status = NOTINITED;
         fetch(url + '/delete', {
           method: 'POST',
@@ -2012,6 +2054,7 @@
           body: JSON.stringify({ id: id, owner: owners()[id] || '', token: tok })
         }).then(function (r) {
           if (r.ok && tok) refreshMine();
+          if (r.ok && window.mcpeLobby && window.mcpeLobby.refreshNow) window.mcpeLobby.refreshNow();
           status = r.ok ? OK : CANCEL;
         }).catch(function () { status = CANCEL; });
       },
@@ -2019,7 +2062,7 @@
       /** Rename, and set or clear the password. A blank password clears it. */
       configure: function (route, name, password) {
         var id = idForRoute(route);
-        if (!url || !ownsWorld(id)) { status = CANCEL; return; }
+        if (!url || !ownsWorld(id, ownerForRoute(route))) { status = CANCEL; return; }
         status = NOTINITED;
         var patch = { id: id, owner: owners()[id] || '', token: tok };
         if (name) patch.name = name;
@@ -2032,44 +2075,35 @@
           // The owner has just changed it, so whatever was saved is now wrong.
           // Save the new one instead -- they are about to want it too.
           if (r.ok && patch.password !== undefined) rememberPassword(id, patch.password);
+          if (r.ok && window.mcpeLobby && window.mcpeLobby.refreshNow) window.mcpeLobby.refreshNow();
           status = r.ok ? OK : CANCEL;
         }).catch(function () { status = CANCEL; });
       },
 
-      /** Offer a password for a locked server, before joining it.
-
-          Lives here rather than on mcpeLobby's side of the fence because this
-          is the object the game already polls for an answer, and the screen
-          asking is a server screen. The lobby still does the work -- the lock
-          is enforced by the switch, and the switch is the lobby's. */
+      /** Offer a password for a locked server, before joining it. */
       unlock: function (route, password) {
         if (!window.mcpeLobby || !window.mcpeLobby.unlockWith) { status = CANCEL; return; }
         var id = idForRoute(route);
+        var ownerBypass = !password && !!tok && ownsWorld(id, ownerForRoute(route));
 
-        /* An empty password means "use the one you remembered". The game never
-         * sends an empty one from the field -- the screen refuses to submit
-         * blank -- so this cannot collide with somebody typing nothing. It is
-         * the game asking to be let in without being handed the secret, which
-         * is the right way round: the page is what stored it. */
         if (!password) password = (id && passwords()[id]) || '';
-        if (!password) { status = CANCEL; return; }
+        if (!password && !ownerBypass) { status = CANCEL; return; }
 
         status = NOTINITED;
         window.mcpeLobby.unlockWith(route, password)
           .then(function (opened) {
-            // Only a password that actually worked is worth keeping, and one
-            // that stopped working is worth dropping -- otherwise a server
-            // whose password changed would retry a dead one for ever.
-            if (id) rememberPassword(id, opened ? password : '');
+            if (id && password) rememberPassword(id, opened ? password : '');
             status = opened ? OK : CANCEL;
           })
           .catch(function () { status = CANCEL; });
       },
 
-      /** Whether there is a saved password to try for this server. */
+      /** Whether there is a saved password or owner bypass for this server. */
       hasPassword: function (route) {
         var id = idForRoute(route);
-        return !!(id && passwords()[id]);
+        if (id && passwords()[id]) return true;
+        if (tok && ownsWorld(id, ownerForRoute(route))) return true;
+        return false;
       }
     };
   })();
