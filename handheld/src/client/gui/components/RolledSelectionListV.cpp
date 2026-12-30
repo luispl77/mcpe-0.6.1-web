@@ -4,6 +4,7 @@
 #include "../../renderer/gles.h"
 #include "../../../platform/input/Mouse.h"
 #include "../../../util/Mth.h"
+#include <cmath>
 #include "../../renderer/Textures.h"
 
 
@@ -34,6 +35,8 @@ RolledSelectionListV::RolledSelectionListV( Minecraft* minecraft_, int width_, i
 	_lastyoo(0),
 	_yinertia(0),
 	_stickPixels(0),
+	_scrollVel(0.0f),
+	_lastScrollTime(0.0),
 	_lastxm(0),
 	_lastym(0)
 {
@@ -81,10 +84,12 @@ int RolledSelectionListV::getItemAtYPositionRaw(int y) {
 bool RolledSelectionListV::capYPosition()
 {
 	float max = getMaxPosition() - (y1 - y0 - 4);
-	if (max < 0) max /= 2;
-	if (yo < 0) yo = 0;
-	if (yo > max) yo = max;
-	return false;
+	if (max < 0) max = 0;
+	bool clamped = false;
+	if (yo < 0) { yo = 0; clamped = true; }
+	if (yo > max) { yo = max; clamped = true; }
+	if (clamped) _scrollVel = 0.0f;
+	return clamped;
 /*
 	const float MinY = -itemHeight/2;//(float)(itemHeight-height)/2;
 	const float MaxY = MinY + (getNumberOfItems()-1) * itemHeight;
@@ -113,6 +118,21 @@ float RolledSelectionListV::getPos(float alpha) {
 	return yoo - yInertia * alpha;
 }
 
+void RolledSelectionListV::handleWheel(int xm, int ym, int dy)
+{
+	(void)xm;
+	if (dy == 0 || ym < y0 || ym > y1) return;
+	if (dy > 6) dy = 6;
+	if (dy < -6) dy = -6;
+	float step = (float)(-dy) * 8.0f;
+	yo += step;
+	_scrollVel += (float)(-dy) * 220.0f;
+	if (_scrollVel > 1600.0f) _scrollVel = 1600.0f;
+	if (_scrollVel < -1600.0f) _scrollVel = -1600.0f;
+	capYPosition();
+	yoo = yo;
+}
+
 void RolledSelectionListV::render( int xm, int ym, float a )
 {
 	_lastxm = xm;
@@ -124,65 +144,72 @@ void RolledSelectionListV::render( int xm, int ym, float a )
 	//float yy0 = height / 2.0f + 124;
 	//float yy1 = yy0 + 6;
 
+	double nowS = getTimeS();
+	float dt = (_lastScrollTime > 0.0) ? (float)(nowS - _lastScrollTime) : (1.0f / 60.0f);
+	_lastScrollTime = nowS;
+	if (dt < 0.001f) dt = 0.001f;
+	if (dt > 0.05f) dt = 0.05f;
+
 	if (Mouse::isButtonDown(MouseAction::ACTION_LEFT)) {
 		touched();
-		//LOGI("DOWN ym: %d\n", ym);
 		if (ym >= y0 && ym <= y1) {
 			if (dragState == NO_DRAG) {
 				lastSelectionTime = getTimeMs();
 				lastSelection = convertSelection( getItemAtPosition(width/2, ym), xm, ym );
 				selectStart(lastSelection);
-				//LOGI("Sel : %d\n", lastSelection);
 				selectionY = ym;
-				_stickPixels = 10;
-			} 
+				_stickPixels = 4;
+				_scrollVel = 0.0f;
+			}
 			else if (dragState >= 0) {
 				float delta = (ym - yDrag);
 				float absDelta = Mth::abs(delta);
 				if (absDelta > _stickPixels) {
+					float stick = _stickPixels;
 					_stickPixels = 0;
-					delta -= delta>0? _stickPixels : -_stickPixels;
+					delta -= (delta > 0) ? stick : -stick;
 				} else {
 					delta = 0;
 					_stickPixels -= absDelta;
 				}
 				yo -= delta;
 				yoo = yo;
+				if (delta != 0.0f) {
+					float instVel = -delta / dt;
+					_scrollVel = _scrollVel * 0.40f + instVel * 0.60f;
+					if (_scrollVel > 1600.0f) _scrollVel = 1600.0f;
+					if (_scrollVel < -1600.0f) _scrollVel = -1600.0f;
+				} else {
+					_scrollVel *= powf(0.0005f, dt);
+				}
 			}
 			dragState = DRAG_NORMAL;
 		}
 	} else {
 		if (dragState >= 0) {
-			if (dragState >= 0) {
-				yInertia = _yinertia < 0? Mth::Max(-10.0f, _yinertia) : Mth::Min(10.0f, _yinertia);
-			}
-			// kill small inertia values when releasing scrollist
-			if (std::abs(yInertia) <= 2.0001f) {
-				yInertia = 0.0f;
-			}
+			if (std::abs(_scrollVel) < 25.0f)
+				_scrollVel = 0.0f;
 
-			if (std::abs(yInertia) <= 10 /*&& getTimeMs() - lastSelectionTime < 300 */)
-			{
-				//float clickSlotPos = (ym - x0 - headerHeight + (int) yo - 4);
+			if (std::abs(_scrollVel) <= 180.0f && std::abs(selectionY - ym) < 10) {
 				int slot = convertSelection( getItemAtPosition(width/2, ym), xm, ym);
-				//LOGI("slot: %d, lt: %d. diff: %d - %d\n", slot, lastSelection, selectionX, xm);
-				if (xm >= x0 && xm <= x1 && slot >= 0 && slot == lastSelection && std::abs(selectionY - ym) < 10)
+				if (xm >= x0 && xm <= x1 && slot >= 0 && slot == lastSelection) {
 					selectItem(slot, false);
+					_scrollVel = 0.0f;
+				}
 			} else {
 				selectCancel();
 			}
 		}
-
-		//	if (slot >= 0 && std::abs(selectionX - xm) < itemWidth)
-		//	{
-		//		bool doubleClick = false;
-		//		selectItem(slot, doubleClick);
-		//		//xInertia = 0.0f;
-		//	}
-		//}
 		dragState = NO_DRAG;
 
-		yo = getPos(a);
+		if (std::abs(_scrollVel) > 1.0f) {
+			yo += _scrollVel * dt;
+			_scrollVel *= powf(0.05f, dt);
+			if (std::abs(_scrollVel) < 8.0f)
+				_scrollVel = 0.0f;
+		}
+		yoo = yo;
+		yInertia = 0.0f;
 	}
 	yDrag = (float)ym;
 

@@ -36,8 +36,23 @@ private:
 	LargeImageButton bHost;
 	LargeImageButton bJoin;
 	LargeImageButton bOptions;
+	void _syncInstallUi();
+
 	TButton bTest;
+	TButton bMusic;
+	TButton bDiscord;
+	TButton bInstall;
+	TButton bDismissInstall;
+	TButton bInstallClose;
 	BuyButton bBuy;
+	float _savedMusicVol;
+	bool _canInstall;
+	bool _installDismissed;
+	bool _showInstallModal;
+	int _installBarX;
+	int _installBarY;
+	int _installBarW;
+	int _installBarH;
 
 	std::string copyright;
 	int copyrightPosX;

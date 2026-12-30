@@ -235,6 +235,11 @@ void JoinGameScreen::setupPositions() {
 	              - (_hasAccounts ? bAccount.width : 0);
 }
 
+void JoinGameScreen::mouseWheel(int x, int y, int dy)
+{
+	if (gamesList) gamesList->handleWheel(x, y, dy);
+}
+
 void JoinGameScreen::buttonClicked(Button* button)
 {
 	if (button->id == bJoin.id)

@@ -214,6 +214,11 @@ void PlayersScreen::tick()
 	refreshPlayers();
 }
 
+void PlayersScreen::mouseWheel(int x, int y, int dy)
+{
+	if (playersList) playersList->handleWheel(x, y, dy);
+}
+
 void PlayersScreen::buttonClicked(Button* button)
 {
 	if (button->id == bBack.id) {

@@ -65,6 +65,7 @@ protected:
 	virtual void buttonClicked(Button* button) {}
 	virtual void mouseClicked(int x, int y, int buttonNum);
 	virtual void mouseReleased(int x, int y, int buttonNum);
+	virtual void mouseWheel(int x, int y, int dy) {}
 
 	virtual void keyPressed(int eventKey);
 	virtual void keyboardNewChar(char inputChar);

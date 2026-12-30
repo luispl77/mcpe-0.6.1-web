@@ -63,6 +63,7 @@ public:
 	void render(int xm, int ym, float a);
 
 	void buttonClicked(Button* button);
+	void mouseWheel(int x, int y, int dy);
 
 	bool isInGameScreen();
 private:

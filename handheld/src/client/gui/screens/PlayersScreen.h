@@ -59,6 +59,7 @@ public:
 	virtual void tick();
 	virtual void render(int xm, int ym, float a);
 	virtual void buttonClicked(Button* button);
+	virtual void mouseWheel(int x, int y, int dy);
 	virtual bool handleBackEvent(bool isDown);
 	virtual bool isInGameScreen();
 

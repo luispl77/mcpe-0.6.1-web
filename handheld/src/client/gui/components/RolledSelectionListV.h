@@ -20,6 +20,7 @@ public:
 
 	virtual void tick();
 	virtual void render(int xm, int ym, float a);
+	void handleWheel(int xm, int ym, int dy);
 	virtual void renderHoleBackground(/*float x0, float x1,*/ float y0, float y1, int a0, int a1);
 	virtual void setRenderSelection(bool _renderSelection);
 	virtual void setComponentSelected(bool selected);
@@ -89,6 +90,8 @@ private:
 	float _lastyoo;
 
 	float _stickPixels;
+	float _scrollVel;
+	double _lastScrollTime;
 };
 
 #endif /*NET_MINECRAFT_CLIENT_GUI_COMPONENTS__RolledSelectionListV_H__*/

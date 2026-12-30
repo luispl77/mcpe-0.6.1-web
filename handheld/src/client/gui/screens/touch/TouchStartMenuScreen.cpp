@@ -23,6 +23,9 @@
 #include "../SimpleChooseLevelScreen.h"
 #include "../AccountScreen.h"
 #include "../CreateServerScreen.h"
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 
 //
 // Buy Button implementation
@@ -92,7 +95,20 @@ StartMenuScreen::StartMenuScreen()
 	bJoin(    3, "Join Game"),
 	bOptions( 4, "Options"),
 	bBuy(     5),
-	bTest(    9, "Create")
+	bTest(    9, "Create"),
+	bMusic(  10, "Music: On"),
+	bDiscord(11, "Discord"),
+	bInstall(12, "Install"),
+	bDismissInstall(13, "X"),
+	bInstallClose(14, "Got it"),
+	_savedMusicVol(1.0f),
+	_canInstall(false),
+	_installDismissed(false),
+	_showInstallModal(false),
+	_installBarX(0),
+	_installBarY(0),
+	_installBarW(0),
+	_installBarH(24)
 {
 	ImageDef def;
 	bJoin.width = 75;
@@ -120,6 +136,11 @@ void StartMenuScreen::init()
 	buttons.push_back(&bHost);
 	buttons.push_back(&bJoin);
 	buttons.push_back(&bOptions);
+	buttons.push_back(&bMusic);
+	buttons.push_back(&bDiscord);
+	buttons.push_back(&bInstall);
+	buttons.push_back(&bDismissInstall);
+	buttons.push_back(&bInstallClose);
     
     //buttons.push_back(&bTest);
 
@@ -165,6 +186,13 @@ void StartMenuScreen::init()
 		}
 	}
 	bJoin.active = bHost.active = bOptions.active = false;
+	bMusic.active = true;
+	bMusic.msg = (minecraft->options.music > 0.0f) ? "Music: On" : "Music: Off";
+	if (minecraft->options.music > 0.05f) _savedMusicVol = minecraft->options.music;
+	bDiscord.active = true;
+	bDiscord.visible = true;
+	_showInstallModal = false;
+	_syncInstallUi();
 }
 
 void StartMenuScreen::setupPositions() {
@@ -193,16 +221,107 @@ void StartMenuScreen::setupPositions() {
     
     bTest.x = 4;
     bTest.y = height - bTest.height - 4;
+    bMusic.width = 66;
+    bMusic.height = 22;
+    bMusic.x = width - bMusic.width - 6;
+    bMusic.y = 6;
+    bDiscord.width = 66;
+    bDiscord.height = 22;
+    bDiscord.x = 6;
+    bDiscord.y = 6;
+    _syncInstallUi();
 
 	copyrightPosX = width - minecraft->font->width(copyright) - 1;
 	versionPosX = (width - minecraft->font->width(version)) / 2;// - minecraft->font->width(version) - 2;
 }
 
+void StartMenuScreen::_syncInstallUi() {
+#ifdef __EMSCRIPTEN__
+	_canInstall = EM_ASM_INT({ return (window.mcpePwa && window.mcpePwa.canShow()) ? 1 : 0; }) != 0;
+	_installDismissed = EM_ASM_INT({ return (window.mcpePwa && window.mcpePwa.dismissed()) ? 1 : 0; }) != 0;
+#else
+	_canInstall = false;
+	_installDismissed = true;
+#endif
+	int availTop = bHost.y + bHost.height + 2;
+	int availBot = height - 11;
+	int availH = availBot - availTop;
+	_installBarH = (availH >= 28) ? 24 : 20;
+	_installBarW = width - 16;
+	if (_installBarW > 256) _installBarW = 256;
+	_installBarX = (width - _installBarW) / 2;
+	_installBarY = availTop + (availH - _installBarH) / 2;
+	if (_installBarY < availTop) _installBarY = availTop;
+
+	if (_showInstallModal) {
+		int dlgH = 98;
+		int dlgY = (height - dlgH) / 2;
+		bInstallClose.width = 66;
+		bInstallClose.height = 22;
+		bInstallClose.x = (width - bInstallClose.width) / 2;
+		bInstallClose.y = dlgY + dlgH - 28;
+		bInstallClose.visible = true;
+		bInstallClose.active = true;
+		bHost.active = bJoin.active = bOptions.active = false;
+		bMusic.active = bDiscord.active = false;
+		bInstall.visible = bInstall.active = false;
+		bDismissInstall.visible = bDismissInstall.active = false;
+		return;
+	}
+
+	bInstallClose.visible = false;
+	bInstallClose.active = false;
+	bMusic.active = true;
+	bDiscord.active = true;
+
+	if (!_canInstall) {
+		bInstall.visible = false;
+		bInstall.active = false;
+		bDismissInstall.visible = false;
+		bDismissInstall.active = false;
+	} else if (!_installDismissed) {
+		int btnH = _installBarH - 4;
+		int btnY = _installBarY + 2;
+		bInstall.msg = "Install";
+		bInstall.width = 50;
+		bInstall.height = btnH;
+		bDismissInstall.width = btnH;
+		bDismissInstall.height = btnH;
+		bDismissInstall.x = _installBarX + _installBarW - btnH - 2;
+		bDismissInstall.y = btnY;
+		bInstall.x = bDismissInstall.x - bInstall.width - 3;
+		bInstall.y = btnY;
+		bInstall.visible = true;
+		bInstall.active = true;
+		bDismissInstall.visible = true;
+		bDismissInstall.active = true;
+	} else {
+		bInstall.msg = "Install App";
+		bInstall.width = 86;
+		bInstall.height = (_installBarH >= 24) ? 20 : 18;
+		bInstall.x = (width - bInstall.width) / 2;
+		bInstall.y = _installBarY + (_installBarH - bInstall.height) / 2;
+		bInstall.visible = true;
+		bInstall.active = true;
+		bDismissInstall.visible = false;
+		bDismissInstall.active = false;
+	}
+}
+
 void StartMenuScreen::tick() {
 	_updateLicense();
+	bMusic.msg = (minecraft->options.music > 0.0f) ? "Music: On" : "Music: Off";
+	_syncInstallUi();
 }
 
 void StartMenuScreen::buttonClicked(::Button* button) {
+	if (_showInstallModal) {
+		if (button->id == bInstallClose.id) {
+			_showInstallModal = false;
+			_syncInstallUi();
+		}
+		return;
+	}
 
 	//if (button->id == bTest.id) {
 	//	minecraft->selectLevel("Broken", "Broken", 1317199248);
@@ -238,6 +357,41 @@ void StartMenuScreen::buttonClicked(::Button* button) {
 	if (button->id == bOptions.id)
 	{
 		minecraft->setScreen(new OptionsScreen());
+	}
+	if (button->id == bMusic.id)
+	{
+		if (minecraft->options.music > 0.0f) {
+			_savedMusicVol = minecraft->options.music;
+			minecraft->options.music = 0.0f;
+		} else {
+			minecraft->options.music = (_savedMusicVol > 0.05f) ? _savedMusicVol : 1.0f;
+		}
+		bMusic.msg = (minecraft->options.music > 0.0f) ? "Music: On" : "Music: Off";
+		minecraft->options.save();
+	}
+	if (button->id == bDiscord.id)
+	{
+#ifdef __EMSCRIPTEN__
+		EM_ASM({ if (window.mcpeOpenDiscord) window.mcpeOpenDiscord(); });
+#endif
+	}
+	if (button->id == bInstall.id)
+	{
+#ifdef __EMSCRIPTEN__
+		int prompted = EM_ASM_INT({ return (window.mcpePwa && window.mcpePwa.install()) ? 1 : 0; });
+		if (!prompted) {
+			_showInstallModal = true;
+			_syncInstallUi();
+		}
+#endif
+	}
+	if (button->id == bDismissInstall.id)
+	{
+#ifdef __EMSCRIPTEN__
+		EM_ASM({ if (window.mcpePwa) window.mcpePwa.dismiss(); });
+#endif
+		_installDismissed = true;
+		_syncInstallUi();
 	}
 	if (button->id == bBuy.id)
 	{
@@ -286,7 +440,53 @@ void StartMenuScreen::render( int xm, int ym, float a )
 		drawString(font, copyright, copyrightPosX, height - 10, 0xffffff);
 		//patch->draw(t, 0, 20);
 	}
+	if (!_showInstallModal && _canInstall && !_installDismissed) {
+		int bx = _installBarX, by = _installBarY, bw = _installBarW, bh = _installBarH;
+		fill(bx, by, bx + bw, by + bh, 0xc81a1a1a);
+		fill(bx, by, bx + bw, by + 1, 0xff8b8b8b);
+		fill(bx, by, bx + 1, by + bh, 0xff8b8b8b);
+		fill(bx, by + bh - 1, bx + bw, by + bh, 0xff373737);
+		fill(bx + bw - 1, by, bx + bw, by + bh, 0xff373737);
+		std::string notice = (bw >= 248) ? "Play fullscreen: Add to Home" : "Add to Home Screen";
+		drawString(font, notice, bx + 7, by + (bh - 8) / 2, 0xffffa0);
+	}
+
 	Screen::render(xm, ym, a);
+
+	if (_showInstallModal) {
+		fill(0, 0, width, height, 0xb8000000);
+		int dlgW = width - 24;
+		if (dlgW > 246) dlgW = 246;
+		int dlgH = 98;
+		int dlgX = (width - dlgW) / 2;
+		int dlgY = (height - dlgH) / 2;
+		fill(dlgX, dlgY, dlgX + dlgW, dlgY + dlgH, 0xf0222222);
+		fill(dlgX, dlgY, dlgX + dlgW, dlgY + 2, 0xff9a9a9a);
+		fill(dlgX, dlgY, dlgX + 2, dlgY + dlgH, 0xff9a9a9a);
+		fill(dlgX, dlgY + dlgH - 2, dlgX + dlgW, dlgY + dlgH, 0xff383838);
+		fill(dlgX + dlgW - 2, dlgY, dlgX + dlgW, dlgY + dlgH, 0xff383838);
+		drawCenteredString(font, "Add to Home Screen", width / 2, dlgY + 10, 0xffffa0);
+#ifdef __EMSCRIPTEN__
+		int isIOS = EM_ASM_INT({ return (window.mcpePwa && window.mcpePwa.isIOS()) ? 1 : 0; });
+		int isAndroid = EM_ASM_INT({ return (window.mcpePwa && window.mcpePwa.isAndroid()) ? 1 : 0; });
+#else
+		int isIOS = 0, isAndroid = 0;
+#endif
+		if (isIOS) {
+			drawCenteredString(font, "1. Tap Share at the bottom bar", width / 2, dlgY + 28, 0xffffff);
+			drawCenteredString(font, "2. Tap 'Add to Home Screen'", width / 2, dlgY + 41, 0xffffff);
+			drawCenteredString(font, "3. Launch MCPE fullscreen!", width / 2, dlgY + 54, 0xffcccccc);
+		} else if (isAndroid) {
+			drawCenteredString(font, "1. Tap your browser menu (...)", width / 2, dlgY + 28, 0xffffff);
+			drawCenteredString(font, "2. Tap 'Install app' or", width / 2, dlgY + 41, 0xffffff);
+			drawCenteredString(font, "'Add to Home screen'", width / 2, dlgY + 54, 0xffcccccc);
+		} else {
+			drawCenteredString(font, "Open your browser menu or", width / 2, dlgY + 28, 0xffffff);
+			drawCenteredString(font, "address bar and choose", width / 2, dlgY + 41, 0xffffff);
+			drawCenteredString(font, "'Install app' / 'Add to Dock'", width / 2, dlgY + 54, 0xffcccccc);
+		}
+		bInstallClose.render(minecraft, xm, ym);
+	}
     glDisable2(GL_BLEND);
 }
 
@@ -308,6 +508,13 @@ void StartMenuScreen::_updateLicense()
 }
 
 bool StartMenuScreen::handleBackEvent( bool isDown ) {
+	if (_showInstallModal) {
+		if (!isDown) {
+			_showInstallModal = false;
+			_syncInstallUi();
+		}
+		return true;
+	}
 	minecraft->quit();
 	return true;
 }
