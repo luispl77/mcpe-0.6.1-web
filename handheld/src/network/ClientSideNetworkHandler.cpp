@@ -373,14 +373,12 @@ void ClientSideNetworkHandler::handle(const RakNet::RakNetGUID& source, AddItemE
 		}
 	}
 	if (bestGhost) {
-		if (bestDistSq < 0.85f * 0.85f) {
-			entity->setPos(bestGhost->x, bestGhost->y, bestGhost->z);
-			entity->xo = bestGhost->xo; entity->yo = bestGhost->yo; entity->zo = bestGhost->zo;
-			entity->xd = bestGhost->xd; entity->yd = bestGhost->yd; entity->zd = bestGhost->zd;
-			entity->yRot = bestGhost->yRot;
-			entity->bobOffs = bestGhost->bobOffs;
-			entity->age = bestGhost->age;
-		}
+		// Keep only visual spin continuity; ALWAYS use the server's authoritative
+		// spawn position and velocity so client and server never land on different
+		// ledges (which leaves an un-pickable ghost item on the client).
+		entity->yRot = bestGhost->yRot;
+		entity->bobOffs = bestGhost->bobOffs;
+		entity->age = bestGhost->age;
 		mpcast(level)->removeEntity(bestGhost->entityId);
 	}
 
@@ -443,6 +441,11 @@ void ClientSideNetworkHandler::handle(const RakNet::RakNetGUID& source, MoveEnti
 		float xRot = packet->hasRot? packet->xRot : entity->xRot;
 		float yRot = packet->hasRot? packet->yRot : entity->yRot;
 		entity->lerpTo(packet->x, packet->y, packet->z, yRot, xRot, 3);
+		if (entity->isItemEntity()) {
+			entity->xo = packet->x;
+			entity->yo = packet->y;
+			entity->zo = packet->z;
+		}
 	}
 }
 

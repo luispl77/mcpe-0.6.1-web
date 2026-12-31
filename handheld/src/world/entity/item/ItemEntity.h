@@ -45,6 +45,8 @@ private:
 	int tickCount;
 	int health;
 	int lifeTime;
+	float _sentX, _sentY, _sentZ;
+	bool _hasSentPos;
 };
 
 #endif /*NET_MINECRAFT_WORLD_ENTITY_ITEM__ItemEntity_H__*/

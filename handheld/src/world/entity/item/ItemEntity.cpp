@@ -4,8 +4,12 @@
 #include "../../level/Level.h"
 #include "../../level/material/Material.h"
 #include "../../level/tile/Tile.h"
+#include <cmath>
 #include "../../../util/Mth.h"
 #include "../../../nbt/CompoundTag.h"
+#include "../../../network/RakNetInstance.h"
+#include "../../../network/packet/MoveEntityPacket.h"
+#include "../../../network/packet/SetEntityMotionPacket.h"
 
 const int ItemEntity::LIFETIME = 5 * 60 * SharedConstants::TicksPerSecond; // Five minutes, changed in 0.3.3!
 
@@ -17,7 +21,11 @@ ItemEntity::ItemEntity( Level* level, float x, float y, float z, const ItemInsta
 	tickCount(0),
 	throwTime(0),
 	lifeTime(LIFETIME),
-	bobOffs((float) (Mth::random() * Mth::PI * 2))
+	bobOffs((float) (Mth::random() * Mth::PI * 2)),
+	_sentX(x),
+	_sentY(y),
+	_sentZ(z),
+	_hasSentPos(false)
 {
 	entityRendererId = ER_ITEM_RENDERER;
 
@@ -40,7 +48,11 @@ ItemEntity::ItemEntity( Level* level )
 	tickCount(0),
 	throwTime(0),
 	lifeTime(LIFETIME),
-	bobOffs((float) (Mth::random() * Mth::PI * 2))
+	bobOffs((float) (Mth::random() * Mth::PI * 2)),
+	_sentX(0.0f),
+	_sentY(0.0f),
+	_sentZ(0.0f),
+	_hasSentPos(false)
 {
 	entityRendererId = ER_ITEM_RENDERER;
 
@@ -92,6 +104,25 @@ void ItemEntity::tick()
 	age++;
 	if (age >= lifeTime) {
 		remove();
+	}
+
+	if (!level->isClientSide && !removed && level->raknetInstance) {
+		bool moved = !_hasSentPos ||
+		             std::fabs(x - _sentX) > 0.15f ||
+		             std::fabs(y - _sentY) > 0.15f ||
+		             std::fabs(z - _sentZ) > 0.15f;
+		bool shouldSync = (tickCount == 10 || tickCount == 25) ||
+		                  ((tickCount % 20) == 0 && moved);
+		if (shouldSync && moved) {
+			MoveEntityPacket_PosRot posPacket(this);
+			level->raknetInstance->send(posPacket);
+			SetEntityMotionPacket motPacket(this);
+			level->raknetInstance->send(motPacket);
+			_sentX = x;
+			_sentY = y;
+			_sentZ = z;
+			_hasSentPos = true;
+		}
 	}
 }
 
