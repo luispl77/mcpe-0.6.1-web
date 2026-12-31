@@ -27,7 +27,8 @@ public:
 	SendInventoryPacket()
 	:	entityId(0),
 		numItems(0),
-		extra(0)
+		extra(0),
+		selectedSlot(0)
 	{
 		for (int i = 0; i < NumLinks; ++i)
 			links[i] = -1;
@@ -35,7 +36,8 @@ public:
 
 	SendInventoryPacket(Player* player, bool dropItems)
 	:	entityId(player->entityId),
-		extra((dropItems? ExtraDrop : 0) | ExtraLinks)
+		extra((dropItems? ExtraDrop : 0) | ExtraLinks | ExtraSelected),
+		selectedSlot(0)
 	{
         Inventory* inv = player->inventory;
 		numItems = 0;
@@ -50,6 +52,8 @@ public:
         }
 		for (int i = 0; i < NumLinks; ++i)
 			links[i] = (char)inv->linkedSlots[i].inventorySlot;
+		if (inv->selected >= 0 && inv->selected < Inventory::MAX_SELECTION_SIZE)
+			selectedSlot = (unsigned char)inv->selected;
 	}
 
 	void write(RakNet::BitStream* bitStream)
@@ -68,6 +72,9 @@ public:
         if (extra & ExtraLinks)
             for (int i = 0; i < NumLinks; ++i)
                 bitStream->Write(links[i]);
+        // Selected hotbar slot, behind its flag
+        if (extra & ExtraSelected)
+            bitStream->Write(selectedSlot);
 	}
 
 	void read(RakNet::BitStream* bitStream)
@@ -84,6 +91,9 @@ public:
 		if (extra & ExtraLinks)
 			for (int i = 0; i < NumLinks; ++i)
 				bitStream->Read(links[i]);
+		selectedSlot = 0;
+		if (extra & ExtraSelected)
+			bitStream->Read(selectedSlot);
 	}
 
 	void handle(const RakNet::RakNetGUID& source, NetEventCallback* callback)
@@ -96,9 +106,11 @@ public:
 	short numItems;
 	unsigned char extra;
 	char links[9];
+	unsigned char selectedSlot;
 
 	static const int ExtraDrop = 1;
 	static const int ExtraLinks = 2;
+	static const int ExtraSelected = 4;
     static const int NumArmorItems = 4;
 	static const int NumLinks = 9;   // == Inventory::MAX_SELECTION_SIZE, fixed on the wire
 };

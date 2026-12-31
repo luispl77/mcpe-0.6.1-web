@@ -49,6 +49,7 @@ LocalPlayer::LocalPlayer(Minecraft* minecraft, Level* level, User* user, int dim
 	input(NULL),
 	sentInventoryItemId(-1),
 	sentInventoryItemData(-1),
+	sentInventorySelected(-1),
 	sentInventoryDelay(40),
 	autoJumpEnabled(true),
 	armorTypeHash(0)
@@ -134,14 +135,22 @@ void LocalPlayer::tick() {
 		int newItemId   = (item && item->count > 0) ? item->id : 0;
 		int newItemData = (item && item->count > 0) ? item->getAuxValue() : 0;
 
-		if (sentInventoryItemId != newItemId
+		if (sentInventoryItemId < 0) {
+			// First tick after spawning: wait for the server's login SendInventoryPacket
+			// before ever reporting back, so we never overwrite saved items with empty slots.
+			sentInventoryItemId   = newItemId;
+			sentInventoryItemData = newItemData;
+			sentInventorySelected = inventory->selected;
+		} else if (sentInventoryItemId != newItemId
 		||  sentInventoryItemData != newItemData)
 		{
 			sentInventoryItemId   = newItemId;
 			sentInventoryItemData = newItemData;
 			PlayerEquipmentPacket packet(entityId, newItemId, newItemData);
 			minecraft->raknetInstance->send(packet);
-			sentInventoryDelay = 0;
+			if (sentInventoryDelay < 20) sentInventoryDelay = 0;
+		} else if (sentInventorySelected >= 0 && inventory->selected != sentInventorySelected) {
+			if (sentInventoryDelay < 20) sentInventoryDelay = 0;
 		}
 
 		/* The whole inventory, when it has changed -- same idiom as the two
@@ -163,11 +172,13 @@ void LocalPlayer::tick() {
 			bool linksSame = true;
 			for (int i = 0; i < SendInventoryPacket::NumLinks; ++i)
 				if (report.links[i] != sentInventoryLinks[i]) { linksSame = false; break; }
-			if (!linksSame || !(report.items == sentInventory)) {
+			bool selSame = ((int)report.selectedSlot == sentInventorySelected);
+			if (!linksSame || !selSame || !(report.items == sentInventory)) {
 				minecraft->raknetInstance->send(report);
 				sentInventory = report.items;
 				for (int i = 0; i < SendInventoryPacket::NumLinks; ++i)
 					sentInventoryLinks[i] = report.links[i];
+				sentInventorySelected = (int)report.selectedSlot;
 			}
 		}
 	}

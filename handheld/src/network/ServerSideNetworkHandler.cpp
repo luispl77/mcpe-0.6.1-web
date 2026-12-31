@@ -446,7 +446,16 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, RemoveBl
 	if (oldTile != NULL && changed) {
 		level->playSound(x + 0.5f, y + 0.5f, z + 0.5f, oldTile->soundType->getBreakSound(), (oldTile->soundType->getVolume() + 1) / 2, oldTile->soundType->getPitch() * 0.8f);
 
-		if (minecraft->gameMode->isSurvivalType() && player->canDestroy(oldTile))
+		const bool isSurv = minecraft->gameMode->isSurvivalType();
+		const bool canDest = isSurv ? player->canDestroy(oldTile) : false;
+		if (isSurv) {
+			ItemInstance* held = player->inventory->getSelected();
+			LOGI("[BLOCK] %s (%d,%d,%d) tile=%d data=%d held=%d(aux=%d,slot=%d) canDestroy=%d\n",
+				player->name.c_str(), x, y, z, oldId, data,
+				held ? held->id : 0, held ? held->getAuxValue() : 0,
+				player->inventory->selected, canDest ? 1 : 0);
+		}
+		if (canDest)
 			//oldTile->spawnResources(level, x, y, z, data, 1); //@todo
 			oldTile->playerDestroy(level, player, x, y, z, data);
 
@@ -499,6 +508,63 @@ void ServerSideNetworkHandler::levelGenerated( Level* level )
 #endif
 }
 
+static void selectHeldItemOnServer(Player* player, int itemId, int itemAux)
+{
+	Inventory* inv = player->inventory;
+	if (itemId == 0) {
+		// Prefer selecting an existing empty hotbar slot without mutating hotbar links.
+		if (!inv->getSelected()) return;
+		for (int h = 0; h < Inventory::MAX_SELECTION_SIZE; ++h) {
+			if (!inv->getLinked(h)) {
+				inv->selectSlot(h);
+				return;
+			}
+		}
+		return;
+	}
+
+	// Keep current selection if it already holds the exact requested item.
+	ItemInstance* cur = inv->getSelected();
+	if (cur && cur->id == itemId && cur->getAuxValue() == itemAux)
+		return;
+
+	// First look in the player's actual hotbar links so we just move `selected`
+	// instead of mutating linkedSlots[0].
+	int hotbarFallback = -1;
+	for (int h = 0; h < Inventory::MAX_SELECTION_SIZE; ++h) {
+		ItemInstance* it = inv->getLinked(h);
+		if (it && it->id == itemId) {
+			if (it->getAuxValue() == itemAux) {
+				inv->selectSlot(h);
+				return;
+			}
+			if (hotbarFallback < 0) hotbarFallback = h;
+		}
+	}
+	if (hotbarFallback >= 0) {
+		inv->selectSlot(hotbarFallback);
+		return;
+	}
+
+	// Item exists in backpack but isn't linked yet: link into an empty hotbar slot if possible.
+	int found = -1;
+	for (int i = Inventory::MAX_SELECTION_SIZE; i < inv->getContainerSize(); ++i) {
+		ItemInstance* it = inv->getItem(i);
+		if (it && it->id == itemId) {
+			if (it->getAuxValue() == itemAux) { found = i; break; }
+			if (found < 0) found = i;
+		}
+	}
+	if (found >= 0) {
+		int targetHotbar = inv->selected;
+		for (int h = 0; h < Inventory::MAX_SELECTION_SIZE; ++h) {
+			if (!inv->getLinked(h)) { targetHotbar = h; break; }
+		}
+		inv->linkSlot(targetHotbar, found, false);
+		inv->selectSlot(targetHotbar);
+	}
+}
+
 void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, PlayerEquipmentPacket* packet)
 {
 	if (!level) return;
@@ -508,27 +574,12 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, PlayerEq
 	if (rakPeer->GetMyGUID() == player->owner) return;
 
 	if (!minecraft->isCreativeMode()) {
-		// Keep the real synced survival inventory intact instead of overwriting slot 9
-		// with a fake 128-stack.
-		if (packet->itemId == 0) {
-			int empty = -1;
-			for (int i = Inventory::MAX_SELECTION_SIZE; i < player->inventory->getContainerSize(); ++i) {
-				if (!player->inventory->getItem(i)) { empty = i; break; }
-			}
-			if (empty >= 0)
-				player->inventory->moveToSelectedSlot(empty, false);
-		} else {
-			int found = -1;
-			for (int i = Inventory::MAX_SELECTION_SIZE; i < player->inventory->getContainerSize(); ++i) {
-				ItemInstance* it = player->inventory->getItem(i);
-				if (it && it->id == packet->itemId) {
-					if (it->getAuxValue() == packet->itemAuxValue) { found = i; break; }
-					if (found < 0) found = i;
-				}
-			}
-			if (found >= 0)
-				player->inventory->moveToSelectedSlot(found, false);
-		}
+		// Select the matching hotbar slot without clobbering linkedSlots[0].
+		selectHeldItemOnServer(player, packet->itemId, packet->itemAuxValue);
+		ItemInstance* held = player->inventory->getSelected();
+		LOGI("[EQUIP] %s req=%d(aux=%d) -> slot=%d held=%d(aux=%d)\n",
+			player->name.c_str(), (int)packet->itemId, (int)packet->itemAuxValue,
+			player->inventory->selected, held ? held->id : 0, held ? held->getAuxValue() : 0);
 		redistributePacket(packet, source);
 		return;
 	}
@@ -685,6 +736,10 @@ void ServerSideNetworkHandler::handle( const RakNet::RakNetGUID& source, SendInv
 		// somebody else's.
 		if (!(p->owner == source)) return;
 
+		ItemInstance* prevHeld = p->inventory->getSelected();
+		int prevHeldId = prevHeld ? prevHeld->id : 0;
+		int prevHeldAux = prevHeld ? prevHeld->getAuxValue() : 0;
+
 		p->inventory->replace(packet->items, packet->numItems);
 
 		// Armor rode along in this packet from the start; only the drop-out
@@ -695,13 +750,32 @@ void ServerSideNetworkHandler::handle( const RakNet::RakNetGUID& source, SendInv
 			p->setArmor(i, item.isNull()? NULL : &item);
 		}
 
-		// The hotbar layout, the same way load() restores it from disk.
+		// Copy the client's exact hotbar links 1-to-1 so slot indices match
+		// selectedSlot (no compression shift).
 		if ((packet->extra & SendInventoryPacket::ExtraLinks) != 0) {
-			for (int i = 0; i < SendInventoryPacket::NumLinks; ++i)
-				if (packet->links[i] >= Inventory::MAX_SELECTION_SIZE)
-					p->inventory->linkSlot(i, packet->links[i], false);
-			p->inventory->compressLinkedSlotList(0);
+			const int maxSlot = p->inventory->getContainerSize();
+			for (int i = 0; i < SendInventoryPacket::NumLinks; ++i) {
+				int invSlot = (int)packet->links[i];
+				if (invSlot >= Inventory::MAX_SELECTION_SIZE && invSlot < maxSlot)
+					p->inventory->linkedSlots[i].inventorySlot = invSlot;
+				else
+					p->inventory->linkedSlots[i].inventorySlot = -1;
+			}
 		}
+
+		if ((packet->extra & SendInventoryPacket::ExtraSelected) != 0) {
+			if (packet->selectedSlot < Inventory::MAX_SELECTION_SIZE)
+				p->inventory->selectSlot(packet->selectedSlot);
+		} else {
+			// Older clients without ExtraSelected: re-select the previously
+			// equipped item instead of silently falling back to slot 0.
+			selectHeldItemOnServer(p, prevHeldId, prevHeldAux);
+		}
+
+		ItemInstance* nowHeld = p->inventory->getSelected();
+		LOGI("[INV] %s items=%d extra=%d sel=%d held=%d(aux=%d)\n",
+			p->name.c_str(), (int)packet->numItems, (int)packet->extra,
+			p->inventory->selected, nowHeld ? nowHeld->id : 0, nowHeld ? nowHeld->getAuxValue() : 0);
 
 		if ((packet->extra & SendInventoryPacket::ExtraDrop) != 0) {
 			p->inventory->dropAll(false);

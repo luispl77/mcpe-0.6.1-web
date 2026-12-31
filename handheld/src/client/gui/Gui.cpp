@@ -447,7 +447,7 @@ int Gui::itemCountItoa( char* buffer, int count )
 
 void Gui::tickItemDrop()
 {
-	if (!minecraft->level || !minecraft->player || !minecraft->player->inventory || minecraft->screen) {
+	if (!minecraft->level || !minecraft->player || !minecraft->player->inventory || minecraft->screen || minecraft->mouseGrabbed) {
 		_currentDropSlot = -1;
 		_currentDropTicks = -1;
 		return;

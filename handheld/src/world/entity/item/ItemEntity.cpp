@@ -115,11 +115,16 @@ void ItemEntity::playerTouch( Player* player )
 	if (level->isClientSide) return;
 
 	int orgCount = item.count;
-	if (throwTime == 0 && player->isAlive() && player->inventory->add(&item)) {
-	    level->playSound(this, "random.pop", 0.3f, ((sharedRandom.nextFloat() - sharedRandom.nextFloat()) * 0.7f + 1.0f) * 2.f);
-	    player->take(this, orgCount);
-		//if (item.count <= 0) remove(); //@todo
-		remove();
+	if (throwTime == 0 && player->isAlive()) {
+		if (player->inventory->add(&item)) {
+			LOGI("[PICKUP] %s entity=%d item=%d count=%d\n", player->name.c_str(), entityId, item.id, orgCount);
+			level->playSound(this, "random.pop", 0.3f, ((sharedRandom.nextFloat() - sharedRandom.nextFloat()) * 0.7f + 1.0f) * 2.f);
+			player->take(this, orgCount);
+			//if (item.count <= 0) remove(); //@todo
+			remove();
+		} else {
+			LOGI("[PICKUP-FAIL] %s entity=%d item=%d count=%d\n", player->name.c_str(), entityId, item.id, orgCount);
+		}
 	}
 }
 

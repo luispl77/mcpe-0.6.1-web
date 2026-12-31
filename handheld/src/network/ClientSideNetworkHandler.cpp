@@ -411,6 +411,7 @@ void ClientSideNetworkHandler::handle(const RakNet::RakNetGUID& source, TakeItem
 	// try take it and if we don't have space; re-throw it
 	if (minecraft->player->entityId == packet->playerId
 	&& !minecraft->player->inventory->add(&item)) {
+		LOGI("[PICKUP-FULL] item=%d count=%d\n", item.id, item.count);
 		DropItemPacket dropPacket(packet->playerId, item);
 		minecraft->raknetInstance->send(dropPacket);
 	}
@@ -912,10 +913,18 @@ void ClientSideNetworkHandler::handle(const RakNet::RakNetGUID& source, SendInve
 	}
 
 	if ((packet->extra & SendInventoryPacket::ExtraLinks) != 0) {
-		for (int i = 0; i < SendInventoryPacket::NumLinks; ++i)
-			if (packet->links[i] >= Inventory::MAX_SELECTION_SIZE)
-				inv->linkSlot(i, packet->links[i], false);
-		inv->compressLinkedSlotList(0);
+		const int maxSlot = inv->getContainerSize();
+		for (int i = 0; i < SendInventoryPacket::NumLinks; ++i) {
+			int invSlot = (int)packet->links[i];
+			if (invSlot >= Inventory::MAX_SELECTION_SIZE && invSlot < maxSlot)
+				inv->linkedSlots[i].inventorySlot = invSlot;
+			else
+				inv->linkedSlots[i].inventorySlot = -1;
+		}
+	}
+	if ((packet->extra & SendInventoryPacket::ExtraSelected) != 0) {
+		if (packet->selectedSlot < Inventory::MAX_SELECTION_SIZE)
+			inv->selectSlot(packet->selectedSlot);
 	}
 }
 
