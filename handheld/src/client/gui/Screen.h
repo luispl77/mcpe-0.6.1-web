@@ -60,6 +60,8 @@ public:
 	    SDL queue on the next frame and focused a field, that gesture is over. So
 	    the page asks first and focuses its off-screen input itself. */
 	bool textBoxAt(int x, int y);
+	bool buttonAt(int x, int y);
+	bool hasFocusedTextBox();
 protected:
 	void updateTabButtonSelection();
 

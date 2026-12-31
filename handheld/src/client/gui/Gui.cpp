@@ -690,7 +690,7 @@ void Gui::renderChatMessages( const int screenHeight, unsigned int max, bool isC
 	const int screenWidth = (int)(minecraft->width * InvGuiScale);
 	int boxW = MAX_MESSAGE_WIDTH;
 	if (boxW > screenWidth - 8) boxW = screenWidth - 8;
-	int baseY = isChatting ? (screenHeight - 38) : (screenHeight - 44);
+	int baseY = isChatting ? (screenHeight - (minecraft->useTouchscreen() ? 40 : 38)) : (screenHeight - 44);
 	for (unsigned int i = 0; i < guiMessages.size() && i < max; i++) {
 		if (guiMessages.at(i).ticks < 20 * 10 || isChatting) {
 			float t = guiMessages.at(i).ticks / (20 * 10.0f);

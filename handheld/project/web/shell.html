@@ -6,7 +6,7 @@
      two-finger pinch from zooming the page: both are gestures the game wants for
      itself. viewport-fit=cover puts the canvas under the notch rather than
      letterboxed beside it. -->
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -454,19 +454,20 @@
       var w, h;
 
       if (touch) {
-        // Every pixel goes to the game; the controls are drawn inside it.
-        w = Math.min(MAX_W, view.w);
-        h = Math.min(MAX_H, view.h);
+        // Every pixel of the *visible* viewport goes to the game — including
+        // when the Android/iOS soft keyboard shrinks visualViewport in
+        // landscape, so bottom-anchored chat bars stay above the keyboard
+        // instead of disappearing behind it.
+        w = Math.max(240, Math.min(MAX_W, view.w));
+        h = Math.max(64, Math.min(MAX_H, view.h));
+        if (window.scrollY !== 0 || window.scrollX !== 0) window.scrollTo(0, 0);
       } else {
         var full = document.fullscreenElement != null;
         // Leave room for the two hint lines and the buttons when not fullscreen.
         var chromeH = full ? 0 : 136;
-        w = Math.min(MAX_W, view.w - (full ? 0 : 16));
-        h = Math.min(MAX_H, view.h - chromeH);
+        w = Math.max(320, Math.min(MAX_W, view.w - (full ? 0 : 16)));
+        h = Math.max(240, Math.min(MAX_H, view.h - chromeH));
       }
-
-      w = Math.max(320, w);
-      h = Math.max(240, h);
 
       if (canvas.width === w && canvas.height === h) return;
 
@@ -483,11 +484,18 @@
       clearTimeout(pending);
       pending = setTimeout(fitCanvas, 120);
     }
+    function fitSoon() {
+      fitCanvas();
+      scheduleFit();
+    }
 
     window.addEventListener('resize', scheduleFit);
     window.addEventListener('orientationchange', scheduleFit);
     if (window.visualViewport) {
-      window.visualViewport.addEventListener('resize', scheduleFit);
+      window.visualViewport.addEventListener('resize', fitSoon);
+      window.visualViewport.addEventListener('scroll', function () {
+        if (touch) window.scrollTo(0, 0);
+      });
     }
     document.addEventListener('fullscreenchange', function () {
       // Fullscreen transitions animate; re-fit once the new size has settled.
@@ -1056,77 +1064,127 @@
     /* Off screen, but not display:none or visibility:hidden -- neither can be
      * focused, which is the one thing this element is for. A 16px font because
      * anything smaller makes iOS Safari zoom the page when it takes focus. */
+    var form = document.createElement('form');
+    form.action = 'javascript:void(0)';
+    form.setAttribute('autocomplete', 'off');
+    form.style.cssText =
+      'position:fixed;top:0;left:0;width:1px;height:1px;margin:0;padding:0;' +
+      'opacity:0;pointer-events:none;overflow:hidden;';
+
     var input = document.createElement('input');
-    input.type = 'text';
+    // type="search" suppresses Android Chrome's autofill accessory bar
+    // (password/card/address icons) that otherwise eats ~44px in landscape.
+    input.type = 'search';
+    input.name = 'q_' + Math.random().toString(36).slice(2);
+    input.setAttribute('inputmode', 'text');
+    input.setAttribute('enterkeyhint', 'send');
     input.setAttribute('autocomplete', 'off');
     input.setAttribute('autocorrect', 'off');
-    input.setAttribute('autocapitalize', 'off');
+    input.setAttribute('autocapitalize', 'sentences');
+    input.setAttribute('aria-autocomplete', 'none');
     input.spellcheck = false;
     input.style.cssText =
-      'position:fixed;top:0;left:0;width:1px;height:1px;padding:0;border:0;' +
-      'font-size:16px;opacity:0;z-index:-1;';
-    document.body.appendChild(input);
+      'width:1px;height:1px;padding:0;border:0;font-size:16px;opacity:0;';
+    form.appendChild(input);
+    document.body.appendChild(form);
 
     function wasm(name) {
       return (window.mcpeReady && window.Module && Module[name]) ? Module[name] : null;
     }
 
     /* The input is a scratch buffer, not a mirror of the field: the game holds
-     * the text and draws it, and this only reports the difference. Cleared on
-     * every focus so an autocorrect suggestion cannot replay an old value. */
+     * the text and draws it, and this reports diffs via longest-common-prefix
+     * so Gboard word suggestions, autocorrect, and swipe replacements stay in sync. */
     var last = '';
+    var enterSentAt = 0;
+    var bsHandledAt = 0;
 
-    input.addEventListener('input', function () {
+    function syncInputValue() {
       var feed = wasm('_mcpe_feed_text');
       var key = wasm('_mcpe_feed_key');
       var now = input.value;
+      if (now === last) return;
 
-      // Shorter than it was means characters were deleted -- one backspace each,
-      // because a phone keyboard's delete key does not arrive as a keydown the
-      // way a desktop one does.
-      if (key && now.length < last.length) {
-        for (var i = now.length; i < last.length; i++) { key(8, 1); key(8, 0); }
-      } else if (feed) {
-        for (var j = last.length; j < now.length; j++) feed(now.charCodeAt(j));
+      var common = 0;
+      var minLen = Math.min(last.length, now.length);
+      while (common < minLen && last.charCodeAt(common) === now.charCodeAt(common)) {
+        common++;
+      }
+
+      // Emit backspaces through feed(8) on the SAME _inputText FIFO stream as
+      // typed characters so Gboard autocorrect/swipe replacements within a single
+      // frame never get reordered against Keyboard::_inputs.
+      if (feed) {
+        for (var i = common; i < last.length; i++) feed(8);
+        for (var j = common; j < now.length; j++) {
+          var code = now.charCodeAt(j);
+          if (code >= 32 && code < 127) feed(code);
+        }
       }
 
       last = now;
 
-      /* Never let it grow without bound: some keyboards need a non-empty value
-       * behind the cursor to offer a delete key at all, so it is trimmed to a
-       * short tail rather than emptied. */
-      if (now.length > 64) { input.value = now.slice(-8); last = input.value; }
+      if (now.length > 64) {
+        input.value = now.slice(-8);
+        last = input.value;
+      }
+    }
+
+    function sendEnter() {
+      var t = Date.now();
+      if (t - enterSentAt < 60) return;
+      enterSentAt = t;
+      syncInputValue();
+      var key = wasm('_mcpe_feed_key');
+      if (key) { key(13, 1); key(13, 0); }
+    }
+
+    input.addEventListener('input', syncInputValue);
+    input.addEventListener('compositionend', syncInputValue);
+
+    input.addEventListener('beforeinput', function (e) {
+      var key = wasm('_mcpe_feed_key');
+      if (!key) return;
+      if (e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph') {
+        e.preventDefault();
+        sendEnter();
+      } else if (e.inputType === 'deleteContentBackward' && input.value.length === 0) {
+        bsHandledAt = Date.now();
+        key(8, 1); key(8, 0);
+      }
+    });
+
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      sendEnter();
     });
 
     input.addEventListener('keydown', function (e) {
       var key = wasm('_mcpe_feed_key');
       if (!key) return;
-      if (e.key === 'Enter')     { key(13, 1); key(13, 0); e.preventDefault(); }
-      // A hardware keyboard on a tablet does send this, and an empty buffer
-      // means the input event above will not fire for it.
-      else if (e.key === 'Backspace' && input.value === '') { key(8, 1); key(8, 0); }
+      if (e.key === 'Enter' || e.keyCode === 13) {
+        e.preventDefault();
+        sendEnter();
+      } else if ((e.key === 'Backspace' || e.keyCode === 8) && input.value === '') {
+        if (Date.now() - bsHandledAt > 40) {
+          bsHandledAt = Date.now();
+          key(8, 1); key(8, 0);
+        }
+      }
     });
 
-    /* While the input holds focus it is the only way in. SDL puts its own key
-     * listeners on the document, so without this a Backspace typed into the
-     * field is delivered twice -- once as the shortening of input.value above,
-     * and again as a keydown the game reads straight off the queue. Two
-     * characters vanish for one press, which is exactly what happened. */
     ['keydown', 'keyup', 'keypress'].forEach(function (name) {
       input.addEventListener(name, function (e) { e.stopPropagation(); });
     });
 
     window.mcpeKeyboard = {
       show: function () {
-        /* Only a touch device needs this at all. On a desktop the canvas
-         * already receives everything typed as SDL_TEXTINPUT, and taking focus
-         * away from it to a hidden input would swap a path that works for one
-         * that has to be kept in step with it. */
         if (!window.mcpeTouch) return;
         if (document.activeElement !== input) {
           input.value = '';
           last = '';
-          input.focus();
+          try { input.focus({ preventScroll: true }); }
+          catch (err) { input.focus(); }
         }
       },
       hide: function () {
@@ -1137,18 +1195,50 @@
       }
     };
 
-    /* The gesture half. Only on touch: a desktop click focusing a hidden input
-     * would take the keyboard away from the canvas for no gain, and there the
-     * SDL path already works. */
+    /* Gesture handling on touch:
+     *   at === 1 : tapped a TextBox -> focus keyboard inside user gesture
+     *   at === 2 : tapped a Button (e.g. Send/X) while a TextBox is focused ->
+     *              keep keyboard open until the game processes the button click
+     *              (otherwise dismissing it on pointerdown shifts the canvas
+     *              out from under the finger before pointerup lands!)
+     *   at === 0 : tapped outside -> hide keyboard */
     if (window.mcpeTouch && canvas) {
       canvas.addEventListener('pointerdown', function (e) {
         var at = wasm('_mcpe_field_at');
         if (!at) return;
         var rect = canvas.getBoundingClientRect();
-        if (at((e.clientX - rect.left) | 0, (e.clientY - rect.top) | 0))
+        var hit = at((e.clientX - rect.left) | 0, (e.clientY - rect.top) | 0);
+        // Never preventDefault() on pointerdown: W3C Pointer Events cancels
+        // compatibility mousedown/mouseup when pointerdown is canceled, which
+        // would starve Emscripten SDL2. Focus retention is done on mousedown below.
+        if (hit === 1) {
           window.mcpeKeyboard.show();
-        else
+        } else if (hit === 0) {
           window.mcpeKeyboard.hide();
+        }
+      }, true);
+
+      // Prevent <canvas tabindex="-1"> from stealing focus away from the hidden
+      // input on mousedown / Android compatibility mouse events when tapping a
+      // TextBox or Send/X button while typing.
+      canvas.addEventListener('mousedown', function (e) {
+        var at = wasm('_mcpe_field_at');
+        if (!at) return;
+        var rect = canvas.getBoundingClientRect();
+        var hit = at((e.clientX - rect.left) | 0, (e.clientY - rect.top) | 0);
+        if (hit === 1 || hit === 2) e.preventDefault();
+      }, true);
+
+      // Tapping the in-game touch Chat icon opens ChatScreen on pointerup:
+      // focus the keyboard right inside the same user gesture so the user
+      // never has to tap a second time.
+      canvas.addEventListener('pointerup', function (e) {
+        var chatAt = wasm('_mcpe_chat_icon_at');
+        if (!chatAt) return;
+        var rect = canvas.getBoundingClientRect();
+        if (chatAt((e.clientX - rect.left) | 0, (e.clientY - rect.top) | 0)) {
+          window.mcpeKeyboard.show();
+        }
       }, true);
     }
   })();

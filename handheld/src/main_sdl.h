@@ -32,6 +32,7 @@
 // mcpe_field_at() asks the screen that is up whether a tap lands in a field,
 // and Minecraft.h only forward-declares Screen.
 #include "client/gui/Screen.h"
+#include "client/player/input/IInputHolder.h"
 #include "network/RakNetInstance.h"
 
 static SDL_Window* g_window = 0;
@@ -124,7 +125,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE void mcpe_storage_ready()
     backspace has to survive the trip. */
 extern "C" EMSCRIPTEN_KEEPALIVE void mcpe_feed_text(int ch)
 {
-	if (ch >= 32 && ch < 127)
+	if (ch == 8 || (ch >= 32 && ch < 127))
 		Keyboard::feedText((char)ch);
 }
 
@@ -153,7 +154,23 @@ extern "C" EMSCRIPTEN_KEEPALIVE int mcpe_field_at(int cssX, int cssY)
 	int x = (int)(cssX * g_state.mouseScaleX);
 	int y = (int)(cssY * g_state.mouseScaleY);
 	g_state.app->screen->toGUICoordinate(x, y);
-	return g_state.app->screen->textBoxAt(x, y) ? 1 : 0;
+	if (g_state.app->screen->textBoxAt(x, y))
+		return 1;
+	if (g_state.app->screen->hasFocusedTextBox() && g_state.app->screen->buttonAt(x, y))
+		return 2;
+	return 0;
+}
+
+extern "C" EMSCRIPTEN_KEEPALIVE int mcpe_chat_icon_at(int cssX, int cssY)
+{
+	if (!g_state.app || g_state.app->screen || !g_state.app->inputHolder)
+		return 0;
+	IMoveInput* move = g_state.app->inputHolder->getMoveInput();
+	if (!move)
+		return 0;
+	int x = (int)(cssX * g_state.mouseScaleX);
+	int y = (int)(cssY * g_state.mouseScaleY);
+	return move->isChatButtonAt(x, y) ? 1 : 0;
 }
 
 /** Called from the page when the browser drops pointer lock.

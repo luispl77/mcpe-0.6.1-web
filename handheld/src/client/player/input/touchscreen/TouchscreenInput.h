@@ -50,6 +50,7 @@ public:
 
 	const RectangleArea& getRectangleArea();
     const RectangleArea& getPauseRectangleArea();
+    bool isChatButtonAt(int x, int y) const;
 
 private:
 	void clear();

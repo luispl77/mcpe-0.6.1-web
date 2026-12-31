@@ -47,6 +47,10 @@ bool TextBox::isInside( int mx, int my ) const {
 
 void TextBox::charTyped( char inputChar ) {
 	if (!focused) return;
+	if (inputChar == '\b') {
+		if (!text.empty()) text.erase(text.length() - 1);
+		return;
+	}
 	const unsigned char c = (unsigned char)inputChar;
 	if (c < 32 || c == 127) return;
 	if (text.length() >= maxLength) return;

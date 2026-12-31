@@ -379,8 +379,15 @@ void Minecraft::leaveGame(bool renameLevel /*=false*/)
 	}
 	raknetInstance->disconnect();
 	if (saveLevel) {
-		// If server or wanting to save level as client, save all unsaved chunks!
-		level->getChunkSource()->saveAll(true);
+		if (level->isClientSide && renameLevel) {
+			// Multiplayer join skips upfront saving of TempLevelId; save all chunks now if copying map.
+			level->saveLevelData();
+			level->getChunkSource()->saveAll(false);
+			level->saveGame();
+		} else {
+			// If server or wanting to save level as client, save all unsaved chunks!
+			level->getChunkSource()->saveAll(true);
+		}
 	}
 
 	LOGI("Clearing levels\n");
@@ -556,16 +563,18 @@ void Minecraft::prepareLevelSave() {
 		}
 	}
 
-	LOGI("status: 3\n");
-	progressStageStatusId = 3;
-	if (level->isNew()) {
-		level->setInitialSpawn(); // @note: should obviously be called from Level itself
-		level->saveLevelData();
-		level->getChunkSource()->saveAll(false);
-		level->saveGame();
-	} else {
-		level->saveLevelData();
-		level->loadEntities();
+	if (!level->isClientSide) {
+		LOGI("status: 3\n");
+		progressStageStatusId = 3;
+		if (level->isNew()) {
+			level->setInitialSpawn(); // @note: should obviously be called from Level itself
+			level->saveLevelData();
+			level->getChunkSource()->saveAll(false);
+			level->saveGame();
+		} else {
+			level->saveLevelData();
+			level->loadEntities();
+		}
 	}
 
 }
@@ -616,6 +625,10 @@ void Minecraft::update() {
 
 	TIMER_PUSH("tick");
 	int toTick = timer.ticks;
+#if defined(MC_WASM)
+	if (isGeneratingLevel && toTick > 1)
+		toTick = 1;
+#endif
 	for (int i = 0; i < toTick; ++i, ++ticks)
 		tick(i, toTick-1);
 	if (toTick > 0 && raknetInstance) {
@@ -635,6 +648,47 @@ void Minecraft::update() {
 		TIMER_POP_PUSH("render");
 		gameRenderer->render(timer.a);
 		TIMER_POP();
+#if defined(MC_WASM)
+		// Drive world generation once per 60Hz animation frame right AFTER
+		// ProgressScreen renders, rather than inside 20Hz tick(). That keeps the
+		// progress bar advancing every frame (~3x faster wall time) without
+		// letting timer catch-up ticks chain multiple slices into a hitch.
+		if (isGeneratingLevel && _prepInProgress) {
+			if (_prepPhase == 0) {
+				const int sliceStart = getTimeMs();
+				bool passDone;
+				do {
+					passDone = prepareLevelChunkStep(1);
+				} while (!passDone && (getTimeMs() - sliceStart) < 12);
+
+				if (passDone) {
+					if (level && level->isClientSide) {
+						// Multiplayer clients do not write TempLevelId to storage on join;
+						// run the light/flag cleanup now and move straight to Preparing.
+						prepareLevelSave();
+						progressStagePercentage = 100;
+						progressStageStatusId = 2;
+						_prepPhase = 2;
+					} else {
+						progressStagePercentage = 100;
+						progressStageStatusId = 3;
+						_prepPhase = 1;
+					}
+				}
+			} else if (_prepPhase == 1) {
+				prepareLevelSave();
+				progressStagePercentage = -1;
+				progressStageStatusId = 2;
+				_prepPhase = 2;
+			} else {
+				prepareLevelPrepare();
+				_prepInProgress = false;
+				isGeneratingLevel = false;
+				_levelGenerated();
+				timer.skipTime();
+			}
+		}
+#endif
 	#else
 	CThread::sleep(1);
 	#endif
@@ -709,53 +763,6 @@ void Minecraft::tick(int nTick, int maxTick) {
 	// ready, _levelGenerated() is called once and any threads are deleted.
 	//
 	if (isGeneratingLevel) {
-#if defined(MC_WASM)
-		/* Deliberately here, below this frame's render up at gameRenderer->render:
-		   the slice runs after ProgressScreen has been drawn with the percentage
-		   the last slice left behind, so each frame shows the bar one step
-		   further along.
-
-		   One column at a time under a frame budget, rather than a fixed batch.
-		   Columns are wildly uneven: getTile pulls a chunk into being and the
-		   light settling behind it can run for a long time on a new world, so a
-		   flat four-per-frame measured as a 1.2s freeze with the bar parked at
-		   7%. Taking them singly bounds a stall to whatever one column costs,
-		   and the budget still lets a fast machine chew through many per frame
-		   rather than stretching a quick load over 256 needless frames. */
-		/* Three phases with a drawn frame between them. The two tails cannot be
-		   sliced -- saving the chunks and level->prepare() are each one call --
-		   so what the frame in between buys is the stage *name* being on screen
-		   before the work that earns it starts. Without it the last thing drawn
-		   was the bar at 97% and it sat there through both, which is the same
-		   complaint as the frozen menu, just shorter. */
-		if (_prepInProgress) {
-			if (_prepPhase == 0) {
-				const int sliceStart = getTimeMs();
-				bool passDone;
-				do {
-					passDone = prepareLevelChunkStep(1);
-				} while (!passDone && (getTimeMs() - sliceStart) < 16);
-
-				if (passDone) {
-					// Painted next frame, before prepareLevelSave blocks.
-					progressStageStatusId = 3;
-					_prepPhase = 1;
-				}
-			} else if (_prepPhase == 1) {
-				prepareLevelSave();
-				// prepareLevelSave leaves the id on 3; move it on so the frame
-				// after this one says "Preparing" rather than "Saving chunks".
-				progressStagePercentage = -1;
-				progressStageStatusId = 2;
-				_prepPhase = 2;
-			} else {
-				prepareLevelPrepare();
-				_prepInProgress = false;
-				isGeneratingLevel = false;
-				_levelGenerated();
-			}
-		}
-#endif
 		return;
 	} else if (!_hasSignaledGeneratingLevelFinished) {
 		if (generateLevelThread) {
@@ -1336,12 +1343,17 @@ void Minecraft::setScreen( Screen* screen )
 	if (screen == NULL && level == NULL)
 		screen = screenChooser.createScreen(SCREEN_STARTMENU);
 
+	const bool wasChat = (this->screen != NULL && this->screen->isChatScreen());
 	if (this->screen != NULL) {
 		this->screen->removed();
 		delete this->screen;
 	}
 
 	this->screen = screen;
+	const bool isChat = (screen != NULL && screen->isChatScreen());
+	if (wasChat != isChat && width > 1 && height > 1) {
+		setSize(width, height);
+	}
 	if (screen != NULL) {
 		releaseMouse();
 		//ScreenSizeCalculator ssc = new ScreenSizeCalculator(options, width, height);
@@ -1504,7 +1516,13 @@ void Minecraft::setSize(int w, int h) {
 	// the bottom of the screen. Step back down until the tallest screen fits:
 	// PauseScreen puts its third button at y=112 in GUI units and it is about
 	// 24 tall, so nothing may be laid out in less than 140 of them.
-	const float MinGuiHeight = 140.0f;
+	// ChatScreen only needs a compact bottom bar + message strip, so on a
+	// landscape phone with the soft keyboard open (~120-160px tall) keep
+	// GuiScale >= 2 when possible so text and Send/X remain legible & tappable.
+	const bool chatOpen = (screen != NULL && screen->isChatScreen());
+	const float MinGuiHeight = chatOpen ? 44.0f : 140.0f;
+	if (chatOpen && height < 280 && Gui::GuiScale > 2.0f)
+		Gui::GuiScale = 2.0f;
 	while (Gui::GuiScale > 1.0f && (float)height < MinGuiHeight * Gui::GuiScale)
 		Gui::GuiScale -= 1.0f;
 

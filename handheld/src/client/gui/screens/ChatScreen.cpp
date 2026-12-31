@@ -44,10 +44,11 @@ void ChatScreen::removed()
 
 void ChatScreen::setupPositions()
 {
-	const int barH = 18;
+	const bool touch = minecraft && minecraft->useTouchscreen();
+	const int barH = touch ? 22 : 18;
 	const int y = height - barH - 4;
-	const int closeW = 18;
-	const int sendW = 40;
+	const int closeW = touch ? 22 : 18;
+	const int sendW = touch ? 46 : 40;
 	const int gap = 3;
 
 	bClose.width = closeW;
@@ -110,7 +111,8 @@ void ChatScreen::buttonClicked(Button* button)
 
 void ChatScreen::mouseClicked(int x, int y, int buttonNum)
 {
-	if (buttonNum == MouseAction::ACTION_LEFT && y < height - 26) {
+	const int stripH = (minecraft && minecraft->useTouchscreen()) ? 30 : 26;
+	if (buttonNum == MouseAction::ACTION_LEFT && y < height - stripH) {
 		closeChat();
 		return;
 	}
@@ -133,7 +135,7 @@ void ChatScreen::keyPressed(int eventKey)
 void ChatScreen::keyboardNewChar(char inputChar)
 {
 	// Opening chat with 'T' delivers SDL_TEXTINPUT('t') right after SDL_KEYDOWN.
-	if (getTimeS() - _openedAt < 0.08) return;
+	if (!(minecraft && minecraft->useTouchscreen()) && getTimeS() - _openedAt < 0.08) return;
 	Screen::keyboardNewChar(inputChar);
 }
 
@@ -146,6 +148,7 @@ bool ChatScreen::handleBackEvent(bool isDown)
 void ChatScreen::render(int xm, int ym, float a)
 {
 	// Subtle dark strip behind the input bar so the live world stays visible above.
-	fill(0, height - 26, width, height, 0x90000000);
+	const int stripH = (minecraft && minecraft->useTouchscreen()) ? 30 : 26;
+	fill(0, height - stripH, width, height, 0x90000000);
 	Screen::render(xm, ym, a);
 }

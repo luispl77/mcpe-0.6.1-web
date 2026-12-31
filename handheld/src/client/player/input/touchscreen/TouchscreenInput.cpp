@@ -467,6 +467,11 @@ const RectangleArea& TouchscreenInput_TestFps::getPauseRectangleArea()
     return _topButtonsArea;
 }
 
+bool TouchscreenInput_TestFps::isChatButtonAt(int x, int y) const
+{
+    return aChat != NULL && aChat->isInside((float)x, (float)y);
+}
+
 void TouchscreenInput_TestFps::rebuild() {
     if (_options->hideGui)
         return;

@@ -76,21 +76,26 @@ bool LevelChunk::setTileAndData(int x, int y, int z, int tile_, int data_) {
     }
     data.set(x, y, z, data_);
 
-    if (!level->dimension->hasCeiling) {
-        if (Tile::lightBlock[tile] != 0) {
-            if (y >= oldHeight) {
-                recalcHeight(x, y + 1, z);
+    if (Tile::lightBlock[old] != Tile::lightBlock[tile] ||
+        Tile::lightEmission[old] != Tile::lightEmission[tile]) {
+        if (!level->dimension->hasCeiling) {
+            if (Tile::lightBlock[tile] != 0) {
+                if (y >= oldHeight) {
+                    recalcHeight(x, y + 1, z);
+                }
+            } else { 
+                if (y == oldHeight - 1) {
+                    recalcHeight(x, y, z);
+                }
             }
-        } else { 
-            if (y == oldHeight - 1) {
-                recalcHeight(x, y, z);
-            }
+            level->updateLight(LightLayer::Sky, xOffs, y, zOffs, xOffs, y, zOffs);
         }
-        level->updateLight(LightLayer::Sky, xOffs, y, zOffs, xOffs, y, zOffs);
-    }
 
-    level->updateLight(LightLayer::Block, xOffs, y, zOffs, xOffs, y, zOffs);
-    lightGaps(x, z);
+        level->updateLight(LightLayer::Block, xOffs, y, zOffs, xOffs, y, zOffs);
+        lightGaps(x, z);
+    } else if (x == 0 || x == 15 || z == 0 || z == 15) {
+        lightGaps(x, z);
+    }
 
     if (!level->isClientSide && tile != 0) {
         Tile::tiles[tile]->onPlace(level, xOffs, y, zOffs);
@@ -118,19 +123,24 @@ bool LevelChunk::setTile(int x, int y, int z, int tile_) {
     }
     data.set(x, y, z, 0);
 
-    if (Tile::lightBlock[tile & 0xff] != 0) {
-        if (y >= oldHeight) {
-            recalcHeight(x, y + 1, z);
+    if (Tile::lightBlock[old] != Tile::lightBlock[tile] ||
+        Tile::lightEmission[old] != Tile::lightEmission[tile]) {
+        if (Tile::lightBlock[tile & 0xff] != 0) {
+            if (y >= oldHeight) {
+                recalcHeight(x, y + 1, z);
+            }
+        } else {
+            if (y == oldHeight - 1) {
+                recalcHeight(x, y, z);
+            }
         }
-    } else {
-        if (y == oldHeight - 1) {
-            recalcHeight(x, y, z);
-        }
-    }
 
-    level->updateLight(LightLayer::Sky, xOffs, y, zOffs, xOffs, y, zOffs);
-    level->updateLight(LightLayer::Block, xOffs, y, zOffs, xOffs, y, zOffs);
-    lightGaps(x, z);
+        level->updateLight(LightLayer::Sky, xOffs, y, zOffs, xOffs, y, zOffs);
+        level->updateLight(LightLayer::Block, xOffs, y, zOffs, xOffs, y, zOffs);
+        lightGaps(x, z);
+    } else if (x == 0 || x == 15 || z == 0 || z == 15) {
+        lightGaps(x, z);
+    }
 
     if (tile_ != 0) {
         if (!level->isClientSide) Tile::tiles[tile_]->onPlace(level, xOffs, y, zOffs);

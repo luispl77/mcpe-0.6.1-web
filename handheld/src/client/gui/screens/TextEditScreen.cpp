@@ -133,6 +133,11 @@ void TextEditScreen::keyPressed( int eventKey ) {
 }
 
 void TextEditScreen::keyboardNewChar( char inputChar ) {
+	if (inputChar == '\b') {
+		if (!sign->messages[line].empty())
+			sign->messages[line].erase(sign->messages[line].length() - 1);
+		return;
+	}
 	std::string fullstring = sign->messages[line] + inputChar;
 	if(fullstring.length() < 16) {
 		sign->messages[line] = fullstring;

@@ -30,6 +30,7 @@ public:
     virtual void releaseAllKeys() {}
 
 	virtual void onConfigChanged(const Config& c) {}
+	virtual bool isChatButtonAt(int x, int y) const { return false; }
 
 public:
 	float xa;

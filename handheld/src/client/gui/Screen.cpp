@@ -37,6 +37,22 @@ bool Screen::textBoxAt( int x, int y )
 	return false;
 }
 
+bool Screen::buttonAt( int x, int y )
+{
+	for (unsigned int i = 0; i < buttons.size(); ++i) {
+		Button* b = buttons[i];
+		if (b && b->visible && b->active &&
+		    x >= b->x && y >= b->y && x < b->x + b->width && y < b->y + b->height)
+			return true;
+	}
+	return false;
+}
+
+bool Screen::hasFocusedTextBox()
+{
+	return focusedTextBox() != NULL;
+}
+
 TextBox* Screen::focusedTextBox()
 {
 	for (unsigned int i = 0; i < textBoxes.size(); ++i)
@@ -81,10 +97,10 @@ void Screen::updateEvents()
 	while (Mouse::next())
 		mouseEvent();
 
-	while (Keyboard::next())
-		keyboardEvent();
 	while (Keyboard::nextTextChar())
 		keyboardTextEvent();
+	while (Keyboard::next())
+		keyboardEvent();
 }
 
 void Screen::mouseEvent()
@@ -245,10 +261,12 @@ void Screen::mouseClicked( int x, int y, int buttonNum )
 		for (unsigned int i = 0; i < textBoxes.size(); ++i)
 			if (textBoxes[i]->isInside(x, y)) hit = textBoxes[i];
 
-		for (unsigned int i = 0; i < textBoxes.size(); ++i)
-			if (textBoxes[i] != hit) textBoxes[i]->loseFocus(minecraft);
+		if (hit != NULL || !buttonAt(x, y)) {
+			for (unsigned int i = 0; i < textBoxes.size(); ++i)
+				if (textBoxes[i] != hit) textBoxes[i]->loseFocus(minecraft);
 
-		if (hit) hit->setFocus(minecraft);
+			if (hit) hit->setFocus(minecraft);
+		}
 	}
 
 	if (buttonNum == MouseAction::ACTION_LEFT) {
@@ -278,14 +296,17 @@ void Screen::mouseReleased( int x, int y, int buttonNum )
 
 #if 1
 //#if defined(ANDROID) || defined(__APPLE__) //if (minecraft->isTouchscreen()) {
+		Button* btn = clickedButton;
+		clickedButton = NULL;
 		for (unsigned int i = 0; i < buttons.size(); ++i) {
-			Button* button = buttons[i];
-			if (clickedButton == button && button->clicked(minecraft, x, y)) {
-				buttonClicked(button);
+			if (btn == buttons[i] && btn->clicked(minecraft, x, y)) {
+				btn->released(x, y);
 				minecraft->soundEngine->playUI("random.click", 1, 1);
-				clickedButton->released(x, y);
+				buttonClicked(btn);
+				return;
 			}
 		}
+		btn->released(x, y);
 # else //	} else {
 		clickedButton->released(x, y);
 #endif // }

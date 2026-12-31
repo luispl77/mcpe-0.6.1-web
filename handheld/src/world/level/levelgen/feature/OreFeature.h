@@ -5,6 +5,7 @@
 
 #include "Feature.h"
 #include "../../Level.h"
+#include "../../chunk/LevelChunk.h"
 #include "../../tile/Tile.h"
 #include "../../material/Material.h"
 #include "../../../../util/Mth.h"
@@ -40,27 +41,56 @@ public:
             float zz = z0 + (z1 - z0) * d / count;
 
             float ss = random->nextFloat() * count / 16;
-            float r = (Mth::sin(d * Mth::PI / count) + 1) * ss + 1;
-            float hr = (Mth::sin(d * Mth::PI / count) + 1) * ss + 1;
+            float sSin = (Mth::sin(d * Mth::PI / count) + 1) * ss + 1;
+            float r = sSin;
+            float hr = sSin;
+            float halfR = r * 0.5f;
+            float halfHR = hr * 0.5f;
+            float invHalfR = 1.0f / halfR;
+            float invHalfHR = 1.0f / halfHR;
 
-            int xt0 = (int) (xx - r / 2);
-            int yt0 = (int) (yy - hr / 2);
-            int zt0 = (int) (zz - r / 2);
+            int xt0 = (int) (xx - halfR);
+            int yt0 = (int) (yy - halfHR);
+            int zt0 = (int) (zz - halfR);
 
-            int xt1 = (int) (xx + r / 2);
-            int yt1 = (int) (yy + hr / 2);
-            int zt1 = (int) (zz + r / 2);
+            int xt1 = (int) (xx + halfR);
+            int yt1 = (int) (yy + halfHR);
+            int zt1 = (int) (zz + halfR);
+
+            if (yt0 < 0) yt0 = 0;
+            if (yt1 >= Level::DEPTH) yt1 = Level::DEPTH - 1;
+            if (yt0 > yt1) continue;
+
+            const unsigned char rockId = (unsigned char)Tile::rock->id;
+            int cachedCx = -999999, cachedCz = -999999;
+            LevelChunk* cachedChunk = NULL;
 
             for (int x2 = xt0; x2 <= xt1; x2++) {
-                float xd = ((x2 + 0.5f) - xx) / (r / 2);
-                if (xd * xd < 1) {
-                    for (int y2 = yt0; y2 <= yt1; y2++) {
-                        float yd = ((y2 + 0.5f) - yy) / (hr / 2);
-                        if (xd * xd + yd * yd < 1) {
-                            for (int z2 = zt0; z2 <= zt1; z2++) {
-                                float zd = ((z2 + 0.5f) - zz) / (r / 2);
-                                if (xd * xd + yd * yd + zd * zd < 1) {
-                                    if (level->getTile(x2, y2, z2) == Tile::rock->id) level->setTileNoUpdate(x2, y2, z2, tile);
+                float xd = ((x2 + 0.5f) - xx) * invHalfR;
+                float xd2 = xd * xd;
+                if (xd2 < 1.0f) {
+                    const int cx = x2 >> 4;
+                    const int lx = x2 & 15;
+                    for (int z2 = zt0; z2 <= zt1; z2++) {
+                        float zd = ((z2 + 0.5f) - zz) * invHalfR;
+                        float xz2 = xd2 + zd * zd;
+                        if (xz2 < 1.0f) {
+                            const int cz = z2 >> 4;
+                            if (cx != cachedCx || cz != cachedCz) {
+                                cachedCx = cx;
+                                cachedCz = cz;
+                                cachedChunk = level->getChunk(cx, cz);
+                            }
+                            if (!cachedChunk || cachedChunk->isEmpty()) continue;
+                            const int lz = z2 & 15;
+                            const unsigned char* blocks = cachedChunk->getBlockData();
+                            const int colOff = (lx << 11) | (lz << 7);
+                            for (int y2 = yt0; y2 <= yt1; y2++) {
+                                float yd = ((y2 + 0.5f) - yy) * invHalfHR;
+                                if (xz2 + yd * yd < 1.0f) {
+                                    if (blocks[colOff | y2] == rockId) {
+                                        cachedChunk->setTile(lx, y2, lz, tile);
+                                    }
                                 }
                             }
                         }
