@@ -92,24 +92,22 @@ void ClientSideNetworkHandler::onConnect(const RakNet::RakNetGUID& hostGuid)
 void ClientSideNetworkHandler::onUnableToConnect()
 {
 	LOGI("onUnableToConnect\n");
+#ifndef STANDALONE_SERVER
+	if (minecraft->isReconnecting()) {
+		minecraft->handleUnexpectedDisconnect("Could not connect to server");
+	}
+#endif
 }
 
 void ClientSideNetworkHandler::onDisconnect(const RakNet::RakNetGUID& guid)
 {
 	LOGI("onDisconnect\n");
-	if (level)
-	{
-		level->isClientSide = false;
-		for (int i = (int)level->players.size()-1; i >= 0; --i ) {
-			Player* p = level->players[i];
-			if (p != minecraft->player) {
-				p->reallyRemoveIfPlayer = true;
-				level->removeEntity(p);
-			}
-		}
-	}
 #ifndef STANDALONE_SERVER
-	minecraft->gui.addMessage("Disconnected from server");
+	minecraft->handleUnexpectedDisconnect("Connection lost");
+#else
+	if (level) {
+		level->isClientSide = false;
+	}
 #endif
 }
 
@@ -122,13 +120,15 @@ void ClientSideNetworkHandler::handle(const RakNet::RakNetGUID& source, LoginSta
 	if (packet->status == LoginStatus::Failed_ClientOld) {
 		LOGI("Disconnect! Client is outdated!\n");
 #ifndef STANDALONE_SERVER
-		minecraft->setScreen(new DisconnectionScreen("Could not connect: Outdated client!"));
+		minecraft->setReconnecting(false);
+		minecraft->setScreen(new DisconnectionScreen("Could not connect: Outdated client!", false));
 #endif
 	}
 	if (packet->status == LoginStatus::Failed_ServerOld) {
 		LOGI("Disconnect! Server is outdated!\n");
 #ifndef STANDALONE_SERVER
-		minecraft->setScreen(new DisconnectionScreen("Could not connect: Outdated server!"));
+		minecraft->setReconnecting(false);
+		minecraft->setScreen(new DisconnectionScreen("Could not connect: Outdated server!", false));
 #endif
 	}
 }

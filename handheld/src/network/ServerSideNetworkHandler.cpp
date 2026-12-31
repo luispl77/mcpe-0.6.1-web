@@ -164,6 +164,8 @@ void ServerSideNetworkHandler::onNewClient(const RakNet::RakNetGUID& clientGuid)
 
 void ServerSideNetworkHandler::onDisconnect(const RakNet::RakNetGUID& guid)
 {
+	if (Player* pending = popPendingPlayer(guid))
+		delete pending;
 	if (!level) return;
 	LOGI("onDisconnect\n");
 
@@ -221,6 +223,31 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, LoginPac
 	//
 	// Valid client version
 	//
+	// Seamless reconnect: if this account is still attached to a stale
+	// connection (e.g. WebSocket dropped and reconnected before the 20s
+	// UDP timeout), flush its live state and evict the ghost before loading.
+	const std::string loginName = packet->clientName.C_String();
+	if (!loginName.empty() && loginName != "Steve") {
+		for (int i = (int)_pendingPlayers.size() - 1; i >= 0; --i) {
+			Player* p = _pendingPlayers[i];
+			if (p->name == loginName && !(p->owner == source)) {
+				rakPeer->CloseConnection(p->owner, false, 0);
+				_pendingPlayers.erase(_pendingPlayers.begin() + i);
+				delete p;
+			}
+		}
+		for (int i = (int)level->players.size() - 1; i >= 0; --i) {
+			Player* existing = level->players[i];
+			if (existing != minecraft->player && existing->name == loginName && !(existing->owner == source)) {
+				LOGW("%s reconnected; replacing previous session\n", loginName.c_str());
+				level->savePlayerData(existing);
+				rakPeer->CloseConnection(existing->owner, false, 0);
+				existing->reallyRemoveIfPlayer = true;
+				level->removeEntity(existing);
+			}
+		}
+	}
+
 	Player* newPlayer = new ServerPlayer(minecraft, level);
 
 	minecraft->gameMode->initAbilities(newPlayer->abilities);

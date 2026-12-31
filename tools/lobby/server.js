@@ -92,7 +92,8 @@ const MAX_SOCKETS    = Number(process.env.MCPE_RELAY_MAX || 200);
  * the product of two things a stranger can influence. */
 const SERVERS_FILE   = process.env.MCPE_LOBBY_SERVERS || '';
 const MAX_BRIDGE     = Number(process.env.MCPE_BRIDGE_MAX || 400);
-const BRIDGE_IDLE_MS = Number(process.env.MCPE_BRIDGE_IDLE || 60000);
+const BRIDGE_IDLE_MS = Number(process.env.MCPE_BRIDGE_IDLE || 180000);
+const MAX_INCOMING_BUF = 256 * 1024;
 
 /* The manager, so the switch can tell it what only the switch can see: which
  * servers datagrams are actually flowing at. The manager knows processes and
@@ -529,7 +530,11 @@ function drop(conn, why) {
 	}
 	try { conn.socket.end(frame(0x8, Buffer.alloc(0))); } catch (e) { /* already gone */ }
 	try { conn.socket.destroy(); } catch (e) { /* already gone */ }
-	if (why) conn.why = why;
+	if (why) {
+		conn.why = why;
+		if (why !== 'closed' && why !== 'close' && why !== 'end' && why !== 'shutdown')
+			console.log(NAME + ' drop route=' + (conn.route || 0) + ' why=' + why);
+	}
 }
 
 /* Routes are handed out in order and reused once their socket has gone. 24 bits
@@ -882,13 +887,14 @@ function onData(conn, chunk) {
 	conn.seen = Date.now();
 	conn.buf = conn.buf.length ? Buffer.concat([conn.buf, chunk]) : chunk;
 
-	// A frame header can be 14 bytes; anything beyond a datagram plus that is
-	// either a lie about the length or a client this is not for.
-	if (conn.buf.length > MAX_DATAGRAM + 64) return drop(conn, 'flood');
+	// Multiple valid WebSocket frames regularly coalesce into one TCP chunk
+	// behind Cloudflare/Caddy. Bound the raw queue generously before parsing,
+	// then enforce the single-partial-frame cap AFTER draining complete frames.
+	if (conn.buf.length > MAX_INCOMING_BUF) return drop(conn, 'flood');
 
 	for (;;) {
 		const b = conn.buf;
-		if (b.length < 2) return;
+		if (b.length < 2) break;
 
 		const fin = (b[0] & 0x80) !== 0;
 		const opcode = b[0] & 0x0f;
@@ -897,11 +903,11 @@ function onData(conn, chunk) {
 		let off = 2;
 
 		if (len === 126) {
-			if (b.length < off + 2) return;
+			if (b.length < off + 2) break;
 			len = b.readUInt16BE(off);
 			off += 2;
 		} else if (len === 127) {
-			if (b.length < off + 8) return;
+			if (b.length < off + 8) break;
 			// The high word being non-zero means a payload of at least 4GB.
 			if (b.readUInt32BE(off) !== 0) return drop(conn, 'oversize');
 			len = b.readUInt32BE(off + 4);
@@ -911,7 +917,7 @@ function onData(conn, chunk) {
 		if (len > MAX_DATAGRAM) return drop(conn, 'oversize');
 		// Every browser frame is masked. An unmasked one is not a browser.
 		if (!masked) return drop(conn, 'unmasked');
-		if (b.length < off + 4 + len) return;
+		if (b.length < off + 4 + len) break;
 
 		const mask = b.subarray(off, off + 4);
 		off += 4;
@@ -919,10 +925,15 @@ function onData(conn, chunk) {
 		for (let i = 0; i < len; i++) payload[i] = b[off + i] ^ mask[i & 3];
 		off += len;
 
-		conn.buf = b.subarray(off);
+		conn.buf = (off === b.length) ? Buffer.alloc(0) : b.subarray(off);
 		onFrame(conn, fin, opcode, payload);
 		if (conn.closed) return;
 	}
+
+	// After draining all complete frames, only at most one partial frame can remain.
+	if (conn.buf.length > MAX_DATAGRAM + 64) return drop(conn, 'flood');
+	if (conn.buf.length > 0 && conn.buf.buffer.byteLength > MAX_DATAGRAM * 4)
+		conn.buf = Buffer.from(conn.buf);
 }
 
 server.on('upgrade', (req, socket, head) => {

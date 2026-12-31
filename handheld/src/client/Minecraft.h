@@ -127,6 +127,16 @@ public:
 	void prepareLevelFinish();
 
 	void leaveGame(bool renameLevel = false);
+	void forceLeaveGame();
+	void handleUnexpectedDisconnect(const std::string& reason);
+	void cleanupMultiplayerForReconnect();
+	bool beginReconnectAttempt(const PingedCompatibleServer& server);
+	void openReconnectScreen(const std::string& reason, bool manualRetry);
+	bool hasLastServer() const { return _hasLastServer && _lastServer != NULL; }
+	const PingedCompatibleServer& getLastServer() const { return *_lastServer; }
+	const std::string& getLastServerId() const { return _lastServerId; }
+	void setReconnecting(bool v) { _reconnecting = v; }
+	bool isReconnecting() const { return _reconnecting; }
 
 	int getProgressStatusId();
 	const char* getProgressMessage();
@@ -268,6 +278,13 @@ private:
 
 	PerfRenderer* _perfRenderer;
 	CommandServer* _commandServer;
+
+	PingedCompatibleServer* _lastServer;
+	std::string _lastServerId;
+	bool _hasLastServer;
+	bool _disconnectPending;
+	std::string _disconnectReason;
+	bool _reconnecting;
 };
 
 #endif /*NET_MINECRAFT_CLIENT__Minecraft_H__*/

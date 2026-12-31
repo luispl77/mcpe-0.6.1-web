@@ -107,6 +107,8 @@
 #include "gui/Screen.h"
 #include "gui/Font.h"
 #include "gui/screens/RenameMPLevelScreen.h"
+#include "gui/screens/DisconnectionScreen.h"
+#include "gui/screens/ReconnectScreen.h"
 #include "sound/SoundEngine.h"
 #endif
 
@@ -202,7 +204,11 @@ Minecraft::Minecraft()
 	_powerVr(false),
 	commandPort(4711),
 	reserved_d1(0),reserved_d2(0),
-	reserved_f1(0),reserved_f2(0)
+	reserved_f1(0),reserved_f2(0),
+	_lastServer(NULL),
+	_hasLastServer(false),
+	_disconnectPending(false),
+	_reconnecting(false)
 {
 //#ifdef ANDROID
 
@@ -228,6 +234,8 @@ Minecraft::Minecraft()
 
 Minecraft::~Minecraft()
 {
+	delete _lastServer;
+	_lastServer = NULL;
 	delete netCallback;
 	delete raknetInstance;
 #ifndef STANDALONE_SERVER
@@ -359,6 +367,8 @@ void Minecraft::leaveGame(bool renameLevel /*=false*/)
 {
     if (isGeneratingLevel || !_hasSignaledGeneratingLevelFinished)
         return;
+	_disconnectPending = false;
+	_reconnecting = false;
     
 	isGeneratingLevel = false;
 	bool saveLevel = level && (!level->isClientSide || renameLevel);
@@ -401,6 +411,70 @@ void Minecraft::leaveGame(bool renameLevel /*=false*/)
 	}
 	else
 		screenChooser.setScreen(SCREEN_STARTMENU);
+#endif
+}
+
+void Minecraft::handleUnexpectedDisconnect(const std::string& reason)
+{
+	_disconnectPending = true;
+	_disconnectReason = reason;
+}
+
+void Minecraft::cleanupMultiplayerForReconnect()
+{
+	isGeneratingLevel = false;
+	_hasSignaledGeneratingLevelFinished = true;
+	_prepInProgress = false;
+	isLookingForMultiplayer = false;
+	if (raknetInstance)
+		raknetInstance->disconnect();
+	cameraTargetPlayer = NULL;
+#ifndef STANDALONE_SERVER
+	if (levelRenderer) levelRenderer->setLevel(NULL);
+	if (particleEngine) particleEngine->setLevel(NULL);
+#endif
+	delete netCallback;
+	netCallback = NULL;
+	if (level != NULL) {
+		delete level->getLevelStorage();
+		delete level;
+		level = NULL;
+	}
+	player = NULL;
+	cameraTargetPlayer = NULL;
+	_running = false;
+	progressStageStatusId = 0;
+	progressStagePercentage = 0;
+}
+
+void Minecraft::forceLeaveGame()
+{
+	_disconnectPending = false;
+	_reconnecting = false;
+	cleanupMultiplayerForReconnect();
+#ifndef STANDALONE_SERVER
+	screenChooser.setScreen(SCREEN_STARTMENU);
+#endif
+}
+
+bool Minecraft::beginReconnectAttempt(const PingedCompatibleServer& server)
+{
+	cleanupMultiplayerForReconnect();
+	_reconnecting = true;
+	locateMultiplayer();
+	return joinMultiplayer(server);
+}
+
+void Minecraft::openReconnectScreen(const std::string& reason, bool manualRetry)
+{
+#ifndef STANDALONE_SERVER
+	_disconnectPending = false;
+	cleanupMultiplayerForReconnect();
+	if (_hasLastServer && _lastServer) {
+		setScreen(new ReconnectScreen(*_lastServer, _lastServerId, reason, manualRetry));
+	} else {
+		setScreen(new DisconnectionScreen(reason, false));
+	}
 #endif
 }
 
@@ -589,6 +663,23 @@ void Minecraft::update() {
 }
 
 void Minecraft::tick(int nTick, int maxTick) {
+#ifndef STANDALONE_SERVER
+	if (_disconnectPending) {
+		_disconnectPending = false;
+		std::string reason = _disconnectReason;
+		if (_reconnecting) {
+			cleanupMultiplayerForReconnect();
+		} else {
+			cleanupMultiplayerForReconnect();
+			if (_hasLastServer && _lastServer) {
+				setScreen(new ReconnectScreen(*_lastServer, _lastServerId, reason, false));
+			} else {
+				setScreen(new DisconnectionScreen(reason, false));
+			}
+		}
+		return;
+	}
+#endif
 	if (missTime > 0) missTime--;
 #ifndef STANDALONE_SERVER
 	if (!screen && player) {
@@ -1531,6 +1622,15 @@ bool Minecraft::joinMultiplayer( const PingedCompatibleServer& server )
 		if (!account.empty())
 			user->name = account;
 
+		if (!_lastServer) _lastServer = new PingedCompatibleServer(server);
+		else *_lastServer = server;
+		_hasLastServer = true;
+#if defined(MC_WASM)
+		{
+			std::string sid = mcpeLobbyIdForRoute(mcpeRouteOf(server.address));
+			if (!sid.empty()) _lastServerId = sid;
+		}
+#endif
 		isLookingForMultiplayer = false;
 		return raknetInstance->connect(server.address.ToString(false), server.address.GetPort());
 	}

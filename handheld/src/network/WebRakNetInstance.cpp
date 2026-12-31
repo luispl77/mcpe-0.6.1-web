@@ -75,6 +75,37 @@ EM_JS(void, mcpe_net_close, (), {
 	if (window.mcpeNet) window.mcpeNet.close();
 });
 
+EM_JS(int, mcpe_net_gen, (), {
+	return (window.mcpeNet && window.mcpeNet.gen) ? (window.mcpeNet.gen() | 0) : 0;
+});
+
+EM_JS(void, mcpe_net_reopen, (), {
+	if (window.mcpeNet && window.mcpeNet.reopen) window.mcpeNet.reopen();
+	else if (window.mcpeNet) window.mcpeNet.open();
+});
+
+EM_JS(char*, mcpe_lobby_id_for_route, (unsigned int route), {
+	var text = (window.mcpeLobby && window.mcpeLobby.idForRoute) ? (window.mcpeLobby.idForRoute(route >>> 0) || '') : '';
+	var len = lengthBytesUTF8(text) + 1;
+	var buf = _malloc(len);
+	stringToUTF8(text, buf, len);
+	return buf;
+});
+
+EM_JS(unsigned int, mcpe_lobby_route_for_id, (const char* sid), {
+	if (!window.mcpeLobby || !window.mcpeLobby.routeForId) return 0;
+	return window.mcpeLobby.routeForId(UTF8ToString(sid)) >>> 0;
+});
+
+EM_JS(void, mcpe_lobby_refresh_now, (), {
+	if (window.mcpeLobby && window.mcpeLobby.refreshNow) window.mcpeLobby.refreshNow();
+});
+
+EM_JS(int, mcpe_lobby_reunlock_state, (unsigned int route, const char* sid), {
+	if (!window.mcpeLobby || !window.mcpeLobby.reunlockState) return 1;
+	return window.mcpeLobby.reunlockState(route >>> 0, UTF8ToString(sid)) | 0;
+});
+
 /// Hands one datagram to the page, addressed to another tab's relay slot.
 EM_JS(void, mcpe_net_send, (unsigned int route, const char* data, int len), {
 	if (!window.mcpeNet) return;
@@ -212,11 +243,47 @@ RakNet::SystemAddress mcpeAddressFromRoute(unsigned int route)
 	return addressFromRoute(route);
 }
 
+int mcpeNetSessionGen()
+{
+	return mcpe_net_gen();
+}
+
+void mcpeNetReopen()
+{
+	mcpe_net_reopen();
+}
+
+std::string mcpeLobbyIdForRoute(unsigned int route)
+{
+	char* raw = mcpe_lobby_id_for_route(route);
+	if (!raw) return std::string();
+	std::string out(raw);
+	free(raw);
+	return out;
+}
+
+unsigned int mcpeLobbyRouteForId(const std::string& serverId)
+{
+	return mcpe_lobby_route_for_id(serverId.c_str());
+}
+
+void mcpeLobbyRefreshNow()
+{
+	mcpe_lobby_refresh_now();
+}
+
+int mcpeLobbyReunlockState(unsigned int route, const std::string& serverId)
+{
+	return mcpe_lobby_reunlock_state(route, serverId.c_str());
+}
+
 WebRakNetInstance::WebRakNetInstance()
 :	_peer(NULL),
 	_listing(false),
 	_isServer(false),
-	_isLoggedIn(false)
+	_isLoggedIn(false),
+	_wasConnected(false),
+	_connectedNetGen(0)
 {
 	// Installed for the life of the process rather than per session: SocketLayer
 	// holds it in a static, and every socket this build will ever have goes
@@ -239,7 +306,10 @@ WebRakNetInstance::WebRakNetInstance()
 	   and so does the page on pagehide. What is left is a tab that crashed or
 	   a phone that died, and two minutes of ghost beats being thrown out of a
 	   world for looking something up. */
-	_peer->SetTimeoutTime(120000, RakNet::UNASSIGNED_SYSTEM_ADDRESS);
+	// Match the dedicated server's 20s timeout so silent packet loss or
+	// server crashes are detected promptly (and auto-reconnected) rather
+	// than stranding the player for two minutes in a dead world.
+	_peer->SetTimeoutTime(20000, RakNet::UNASSIGNED_SYSTEM_ADDRESS);
 	_peer->SetOccasionalPing(true);
 }
 
@@ -330,9 +400,15 @@ bool WebRakNetInstance::connect(const char* host, int port)
 	mcpe_net_open();
 
 	_isLoggedIn = false;
+	_wasConnected = false;
+	_connectedNetGen = mcpe_net_gen();
 
 	if (_peer->IsActive())
 		_peer->Shutdown(0);
+
+	// Fresh GUID per connection attempt so fast reconnects after a WebSocket
+	// drop never collide with the still-expiring session on the server.
+	asRakPeer(_peer)->RegenerateGUID();
 
 	// Port 0: a joiner needs no fixed slot of its own. Its address comes from
 	// the relay, not from anything it binds.
@@ -407,6 +483,8 @@ void WebRakNetInstance::disconnect()
 	_isLoggedIn = false;
 	_isServer = false;
 	_listing = false;
+	_wasConnected = false;
+	_connectedNetGen = 0;
 }
 
 void WebRakNetInstance::setIsLoggedIn(bool status)
@@ -437,6 +515,25 @@ void WebRakNetInstance::runEvents(NetEventCallback* callback)
 	   RunUpdateCycle is where the SocketLayerOverride gets drained. It runs even
 	   with no callback and outside multiplayer; an unstarted peer returns
 	   immediately on its endThreads check. */
+	// Immediate transport-drop detection: if the relay WebSocket closed or
+	// reconnected with a new route/UDP port while we were in a server,
+	// the old RakNet session is permanently dead. Surface disconnect now
+	// instead of waiting for RakNet timeout while blocks stop collecting.
+	if (!_isServer && _wasConnected && _peer && _peer->IsActive())
+	{
+		const int curGen = mcpe_net_gen();
+		if (curGen == 0 || (_connectedNetGen != 0 && curGen != _connectedNetGen))
+		{
+			_wasConnected = false;
+			_connectedNetGen = 0;
+			_isLoggedIn = false;
+			_peer->Shutdown(0);
+			if (callback)
+				callback->onDisconnect(_serverGuid);
+			return;
+		}
+	}
+
 	if (_peer)
 		asRakPeer(_peer)->RunUpdateCycleOnce();
 
@@ -459,13 +556,22 @@ void WebRakNetInstance::runEvents(NetEventCallback* callback)
 					break;
 				case ID_CONNECTION_REQUEST_ACCEPTED:
 					_serverGuid = currentEvent->guid;
+					_wasConnected = true;
+					_connectedNetGen = mcpe_net_gen();
 					callback->onConnect(currentEvent->guid);
 					break;
 				case ID_CONNECTION_ATTEMPT_FAILED:
+				case ID_ALREADY_CONNECTED:
+				case ID_NO_FREE_INCOMING_CONNECTIONS:
+					_wasConnected = false;
+					_connectedNetGen = 0;
 					callback->onUnableToConnect();
 					break;
 				case ID_DISCONNECTION_NOTIFICATION:
 				case ID_CONNECTION_LOST:
+					_wasConnected = false;
+					_connectedNetGen = 0;
+					_isLoggedIn = false;
 					callback->onDisconnect(currentEvent->guid);
 					break;
 				// No ID_UNCONNECTED_PONG case, unlike RakNetInstance: nothing

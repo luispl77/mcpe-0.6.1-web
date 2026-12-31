@@ -562,6 +562,17 @@ public:
 	/// SocketLayerOverride until that runs dry, which is the path RakNet already
 	/// had for getting data on the calling thread.
 	void RunUpdateCycleOnce(void);
+
+	/// Pick a fresh local GUID before starting a new connection so a quick
+	/// reconnect after a dropped relay socket is never rejected with
+	/// ID_ALREADY_CONNECTED while the server's old session is still timing out.
+	void RegenerateGUID(void)
+	{
+		const uint64_t prev = myGuid.g;
+		GenerateGUID();
+		if (myGuid.g == prev || myGuid == UNASSIGNED_RAKNET_GUID)
+			myGuid.g = prev + 1;
+	}
 #endif
 
 	/// \internal

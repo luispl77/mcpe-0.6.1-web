@@ -1266,6 +1266,7 @@
     var sock = null;
     var route = 0;
     var token = '';
+    var sessionGen = 0;
     var inbox = [];
     var retryAt = 0;
 
@@ -1340,17 +1341,19 @@
       if (!url || sock) return;
       if (Date.now() < retryAt) return;
 
+      var ws;
       try {
-        sock = new WebSocket(url);
+        ws = new WebSocket(url);
       } catch (e) {
         sock = null;
         retryAt = Date.now() + RETRY_MS;
         return;
       }
+      sock = ws;
+      ws.binaryType = 'arraybuffer';
 
-      sock.binaryType = 'arraybuffer';
-
-      sock.onmessage = function (e) {
+      ws.onmessage = function (e) {
+        if (sock !== ws) return;
         // The one text frame is the greeting: which route this tab is, and the
         // token that lets it prove so to /announce.
         if (typeof e.data === 'string') {
@@ -1359,6 +1362,8 @@
             if (hello && hello.type === 'hello') {
               route = hello.route >>> 0;
               token = String(hello.token || '');
+              sessionGen = (sessionGen + 1) | 0;
+              if (sessionGen <= 0) sessionGen = 1;
               // A world that started before this arrived announced itself with
               // route 0, which is "listed but not joinable". Say so again now
               // rather than leaving it that way until the next heartbeat.
@@ -1373,15 +1378,19 @@
       };
 
       // Both paths land here. Clearing the route matters: it is what stops the
-      // lobby publishing an address that no longer reaches this tab.
-      sock.onclose = function () {
+      // lobby publishing an address that no longer reaches this tab. Guard
+      // against stale sockets so an old closing WebSocket never clobbers a
+      // freshly reopened one.
+      ws.onclose = function () {
+        if (sock !== ws) return;
         sock = null;
         route = 0;
         token = '';
         inbox.length = 0;
         retryAt = Date.now() + RETRY_MS;
+        if (window.mcpeLobby && window.mcpeLobby.resetUnlocks) window.mcpeLobby.resetUnlocks();
       };
-      sock.onerror = function () { /* onclose always follows */ };
+      ws.onerror = function () { /* onclose always follows */ };
     }
 
     window.mcpeNet = {
@@ -1395,15 +1404,24 @@
       ready: function () { return !!sock && sock.readyState === 1 && route !== 0; },
       route: function () { return route; },
       token: function () { return token; },
+      gen: function () { return (sock && sock.readyState === 1 && route !== 0) ? sessionGen : 0; },
 
       open: function () { connect(); },
+      reopen: function () { retryAt = 0; connect(); },
 
       close: function () {
-        if (sock) { try { sock.close(); } catch (e) { /* already gone */ } }
+        var old = sock;
         sock = null;
         route = 0;
         token = '';
         inbox.length = 0;
+        if (window.mcpeLobby && window.mcpeLobby.resetUnlocks) window.mcpeLobby.resetUnlocks();
+        if (old) {
+          old.onmessage = null;
+          old.onclose = null;
+          old.onerror = null;
+          try { old.close(); } catch (e) { /* already gone */ }
+        }
         // A deliberate close is not a failure to back off from: the next world
         // should be able to open one immediately.
         retryAt = 0;
@@ -1543,6 +1561,10 @@
      * would be remembering something that is no longer true. */
     var opened = {};
     var asking = {};
+    var savedPasswords = {};
+    var reunlockSeq = 0;
+    var reunlockKey = '';
+    var reunlockState = 0;
 
     function post(body) {
       if (!url) return;
@@ -1703,9 +1725,41 @@
         }).then(function (r) {
           // Only on success: a wrong password leaves the door shut, and the
           // next attempt asks again rather than silently never arriving.
-          if (r.ok) opened[route] = true;
+          if (r.ok) {
+            opened[route] = true;
+            var sid = window.mcpeLobby ? (window.mcpeLobby.idForRoute(route) || String(route)) : String(route);
+            savedPasswords[sid] = password || '';
+          }
           return r.ok;
         }).catch(function () { return false; });
+      },
+
+      resetUnlocks: function () {
+        opened = {};
+        reunlockKey = '';
+        reunlockState = 0;
+      },
+
+      // Poll-friendly re-unlock for auto-reconnect after a WebSocket drop.
+      // Returns: 1 = ready/unlocked, 0 = unlock in flight, -1 = failed.
+      reunlockState: function (route, serverId) {
+        if (!route || !this.needsUnlock(route)) return 1;
+        var net = window.mcpeNet;
+        var gen = net && net.gen ? net.gen() : 0;
+        if (!gen) return 0;
+        var key = gen + ':' + (route >>> 0);
+        if (reunlockKey === key) return reunlockState;
+        reunlockKey = key;
+        reunlockState = 0;
+        var seq = ++reunlockSeq;
+        var sid = serverId || this.idForRoute(route) || String(route);
+        var pw = Object.prototype.hasOwnProperty.call(savedPasswords, sid) ? savedPasswords[sid] : '';
+        this.unlockWith(route, pw).then(function (ok) {
+          if (seq === reunlockSeq && reunlockKey === key) reunlockState = ok ? 1 : -1;
+        }).catch(function () {
+          if (seq === reunlockSeq && reunlockKey === key) reunlockState = -1;
+        });
+        return 0;
       },
 
       /* The backstop, and only that now.

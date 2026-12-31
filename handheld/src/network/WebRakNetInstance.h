@@ -49,6 +49,12 @@ void mcpeLobbySetWorld(const std::string& worldName);
     instead. Defined in WebRakNetInstance.cpp. */
 unsigned int mcpeRouteOf(const RakNet::SystemAddress& address);
 RakNet::SystemAddress mcpeAddressFromRoute(unsigned int route);
+int mcpeNetSessionGen();
+void mcpeNetReopen();
+std::string mcpeLobbyIdForRoute(unsigned int route);
+unsigned int mcpeLobbyRouteForId(const std::string& serverId);
+void mcpeLobbyRefreshNow();
+int mcpeLobbyReunlockState(unsigned int route, const std::string& serverId);
 
 class WebRakNetInstance : public IRakNetInstance
 {
@@ -108,6 +114,8 @@ private:
 	bool       _listing;
 	bool       _isServer;
 	bool       _isLoggedIn;
+	bool       _wasConnected;
+	int        _connectedNetGen;
 };
 
 #endif /* MC_WASM */
