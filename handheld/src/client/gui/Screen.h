@@ -3,6 +3,7 @@
 
 //package net.minecraft.client.gui;
 
+#include <string>
 #include <vector>
 #include "GuiComponent.h"
 
@@ -44,6 +45,8 @@ public:
 
     virtual bool isPauseScreen();
     virtual bool isChatScreen() { return false; }
+    virtual bool isCompactKeyboardScreen() { return isChatScreen(); }
+    virtual bool isEditingSign(const void* s) const { return false; }
 	virtual bool isErrorScreen();
 	virtual bool isInGameScreen();
     virtual bool closeOnPlayerHurt();
@@ -62,6 +65,10 @@ public:
 	bool textBoxAt(int x, int y);
 	bool buttonAt(int x, int y);
 	bool hasFocusedTextBox();
+	virtual int fieldHitAt(int x, int y);
+	virtual int getMobileInputMode();
+	virtual int getMobileInputMaxLength();
+	virtual std::string getMobileInputText();
 protected:
 	void updateTabButtonSelection();
 

@@ -424,12 +424,21 @@ std::string AppPlatform_sdl::lobbyChatSendError() { return takeString(mcpe_socia
  * ------------------------------------------------------------------------- */
 
 EM_JS(void, mcpe_keyboard_show, (), {
-	if (window.mcpeKeyboard) window.mcpeKeyboard.show();
+	if (window.mcpeKeyboard) window.mcpeKeyboard.show(true);
 });
 
 EM_JS(void, mcpe_keyboard_hide, (), {
 	if (window.mcpeKeyboard) window.mcpeKeyboard.hide();
 });
+
+EM_JS(void, mcpe_keyboard_sync_js, (), {
+	if (window.mcpeKeyboard && window.mcpeKeyboard.sync) window.mcpeKeyboard.sync();
+});
+
+extern "C" void mcpe_notify_keyboard_sync()
+{
+	mcpe_keyboard_sync_js();
+}
 
 void AppPlatform_sdl::showKeyboard()
 {

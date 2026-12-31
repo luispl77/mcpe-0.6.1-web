@@ -53,6 +53,31 @@ bool Screen::hasFocusedTextBox()
 	return focusedTextBox() != NULL;
 }
 
+int Screen::fieldHitAt( int x, int y )
+{
+	if (textBoxAt(x, y)) return 1;
+	if (hasFocusedTextBox() && buttonAt(x, y)) return 2;
+	return 0;
+}
+
+int Screen::getMobileInputMode()
+{
+	if (!hasFocusedTextBox()) return 0;
+	return isChatScreen() ? 1 : 3;
+}
+
+int Screen::getMobileInputMaxLength()
+{
+	TextBox* tb = focusedTextBox();
+	return tb ? (int)tb->maxLength : 0;
+}
+
+std::string Screen::getMobileInputText()
+{
+	TextBox* tb = focusedTextBox();
+	return tb ? tb->text : std::string();
+}
+
 TextBox* Screen::focusedTextBox()
 {
 	for (unsigned int i = 0; i < textBoxes.size(); ++i)
@@ -143,6 +168,10 @@ void Screen::keyboardTextEvent()
 
 void Screen::keyboardNewChar( char inputChar )
 {
+	if (inputChar == '\r' || inputChar == '\n') {
+		keyPressed(Keyboard::KEY_RETURN);
+		return;
+	}
 	TextBox* field = focusedTextBox();
 	if (field)
 		field->charTyped(inputChar);

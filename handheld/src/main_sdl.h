@@ -125,7 +125,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE void mcpe_storage_ready()
     backspace has to survive the trip. */
 extern "C" EMSCRIPTEN_KEEPALIVE void mcpe_feed_text(int ch)
 {
-	if (ch == 8 || (ch >= 32 && ch < 127))
+	if (ch == 8 || ch == 13 || (ch >= 32 && ch < 127))
 		Keyboard::feedText((char)ch);
 }
 
@@ -154,11 +154,32 @@ extern "C" EMSCRIPTEN_KEEPALIVE int mcpe_field_at(int cssX, int cssY)
 	int x = (int)(cssX * g_state.mouseScaleX);
 	int y = (int)(cssY * g_state.mouseScaleY);
 	g_state.app->screen->toGUICoordinate(x, y);
-	if (g_state.app->screen->textBoxAt(x, y))
-		return 1;
-	if (g_state.app->screen->hasFocusedTextBox() && g_state.app->screen->buttonAt(x, y))
-		return 2;
-	return 0;
+	return g_state.app->screen->fieldHitAt(x, y);
+}
+
+extern "C" EMSCRIPTEN_KEEPALIVE int mcpe_input_mode()
+{
+	if (!g_state.app || !g_state.app->screen)
+		return 0;
+	return g_state.app->screen->getMobileInputMode();
+}
+
+extern "C" EMSCRIPTEN_KEEPALIVE int mcpe_input_max_len()
+{
+	if (!g_state.app || !g_state.app->screen)
+		return 0;
+	return g_state.app->screen->getMobileInputMaxLength();
+}
+
+extern "C" EMSCRIPTEN_KEEPALIVE const char* mcpe_input_text()
+{
+	static std::string buf;
+	if (!g_state.app || !g_state.app->screen) {
+		buf.clear();
+		return buf.c_str();
+	}
+	buf = g_state.app->screen->getMobileInputText();
+	return buf.c_str();
 }
 
 extern "C" EMSCRIPTEN_KEEPALIVE int mcpe_chat_icon_at(int cssX, int cssY)

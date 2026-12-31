@@ -16,11 +16,20 @@ public:
 	~TextEditScreen();
     void init();
 	void tick();
+	void removed();
+	void updateEvents();
 	bool handleBackEvent(bool isDown);
 	void render(int xm, int ym, float a);
 	virtual void lostFocus();
 	virtual void keyPressed(int eventKey);
 	virtual void keyboardNewChar(char inputChar);
+	virtual void mouseClicked(int x, int y, int buttonNum);
+	virtual bool isCompactKeyboardScreen() { return true; }
+	virtual bool isEditingSign(const void* s) const { return s != NULL && s == (const void*)sign; }
+	virtual int fieldHitAt(int x, int y);
+	virtual int getMobileInputMode() { return 2; }
+	virtual int getMobileInputMaxLength();
+	virtual std::string getMobileInputText();
 	void setupPositions();
 	void buttonClicked(Button* button);
 protected:
@@ -29,7 +38,11 @@ protected:
 	int frame;
 	int line;
 private:
+	void getSignLayout(float& outScale, float& outTopY) const;
+	void finishEditing();
 	ImageButton btnClose;
+	bool _syncDirty;
+	bool _closed;
 };
 
 #endif /*NET_MINECRAFT_CLIENT_GUI_SCREENS__TextEditScreen_H__*/

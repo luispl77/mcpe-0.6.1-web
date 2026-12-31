@@ -52,7 +52,8 @@ Packet* SignTileEntity::getUpdatePacket() {
 
 void SignTileEntity::setLevelAndPos( Level* level, int x, int y, int z ) {
 	super::setLevelAndPos(level, x, y, z);
-	if(level->getTile(x, y, z) != Tile::sign->id) {
+	int tid = level->getTile(x, y, z);
+	if(tid != Tile::sign->id && tid != Tile::wallSign->id) {
 		remove = true;
 	}
 }

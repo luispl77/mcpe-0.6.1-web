@@ -8,6 +8,9 @@
 #include "../world/entity/player/Player.h"
 #include "../world/entity/player/Inventory.h"
 #include "../client/Minecraft.h"
+#ifndef STANDALONE_SERVER
+#include "../client/gui/Screen.h"
+#endif
 #include "../client/gamemode/GameMode.h"
 #ifndef STANDALONE_SERVER
 #include "../client/gui/screens/DisconnectionScreen.h"
@@ -984,6 +987,10 @@ void ClientSideNetworkHandler::handle(const RakNet::RakNetGUID& source, SignUpda
 	TileEntity* te = level->getTileEntity(packet->x, packet->y, packet->z);
 	if (TileEntity::isType(te, TileEntityType::Sign)) {
 		SignTileEntity* ste = (SignTileEntity*) te;
+#ifndef STANDALONE_SERVER
+		if (minecraft && minecraft->screen && minecraft->screen->isEditingSign(ste))
+			return;
+#endif
 		if (ste->isEditable()) {
 			for (int i = 0; i < SignTileEntity::NUM_LINES; i++) {
 				ste->messages[i] = packet->lines[i];

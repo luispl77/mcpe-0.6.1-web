@@ -1343,15 +1343,15 @@ void Minecraft::setScreen( Screen* screen )
 	if (screen == NULL && level == NULL)
 		screen = screenChooser.createScreen(SCREEN_STARTMENU);
 
-	const bool wasChat = (this->screen != NULL && this->screen->isChatScreen());
+	const bool wasCompact = (this->screen != NULL && this->screen->isCompactKeyboardScreen());
 	if (this->screen != NULL) {
 		this->screen->removed();
 		delete this->screen;
 	}
 
 	this->screen = screen;
-	const bool isChat = (screen != NULL && screen->isChatScreen());
-	if (wasChat != isChat && width > 1 && height > 1) {
+	const bool isCompact = (screen != NULL && screen->isCompactKeyboardScreen());
+	if (wasCompact != isCompact && width > 1 && height > 1) {
 		setSize(width, height);
 	}
 	if (screen != NULL) {
@@ -1519,9 +1519,9 @@ void Minecraft::setSize(int w, int h) {
 	// ChatScreen only needs a compact bottom bar + message strip, so on a
 	// landscape phone with the soft keyboard open (~120-160px tall) keep
 	// GuiScale >= 2 when possible so text and Send/X remain legible & tappable.
-	const bool chatOpen = (screen != NULL && screen->isChatScreen());
-	const float MinGuiHeight = chatOpen ? 44.0f : 140.0f;
-	if (chatOpen && height < 280 && Gui::GuiScale > 2.0f)
+	const bool compactKbd = (screen != NULL && screen->isCompactKeyboardScreen());
+	const float MinGuiHeight = compactKbd ? 44.0f : 140.0f;
+	if (compactKbd && height < 420 && Gui::GuiScale > 2.0f)
 		Gui::GuiScale = 2.0f;
 	while (Gui::GuiScale > 1.0f && (float)height < MinGuiHeight * Gui::GuiScale)
 		Gui::GuiScale -= 1.0f;
