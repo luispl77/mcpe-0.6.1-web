@@ -135,11 +135,12 @@ void OptionsScreen::generateOptionScreens() {
 		optionPanes.push_back(new OptionsPane());
 
 	// Controls. Which ones are worth showing depends on what the player is
-	// holding: a phone has no mouse to invert, and a desktop browser has no
-	// touch pad to split off.
+	// holding: a phone gets sensitivity and Split Controls (center crosshair),
+	// while desktop gets mouse sensitivity and invert.
 	if (minecraft->useTouchscreen()) {
 		optionPanes[0]->createOptionsGroup("options.group.touch")
-			.addOptionItem(&Options::Option::SENSITIVITY, minecraft);
+			.addOptionItem(&Options::Option::SENSITIVITY, minecraft)
+			.addOptionItem(&Options::Option::USE_TOUCH_JOYPAD, minecraft);
 	} else {
 		optionPanes[0]->createOptionsGroup("options.group.mouse")
 			.addOptionItem(&Options::Option::SENSITIVITY, minecraft)

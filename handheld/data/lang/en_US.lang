@@ -150,6 +150,7 @@ options.sensitivity.max=HYPERSPEED!!!
 options.thirdperson=Third Person
 options.group.mouse=Mouse
 options.group.touch=Touch
+options.usetouchpad=Split Controls
 options.group.graphics=Graphics
 options.group.camera=Camera
 options.group.volume=Volume

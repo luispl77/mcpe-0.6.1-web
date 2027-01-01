@@ -250,8 +250,6 @@ void Options::update()
 		}
 		if (key == OptionStrings::Controls_UseTouchJoypad) {
 			readBool(value, isJoyTouchArea);
-			if (!minecraft->useTouchscreen())
-				isJoyTouchArea = false;
 		}
 
 		// Feedback
