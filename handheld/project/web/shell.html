@@ -327,9 +327,30 @@
   #dialogButtons button { font-size: 13px; padding: 8px 16px; }
   #dialogOk { background: #3b6b3b; border-color: #4e8a4e; color: #eaffea; }
   #dialogOk:hover:not(:disabled) { background: #457a45; }
+    #mcpe-update-banner {
+      display: none;
+      position: fixed;
+      top: 10px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 99999;
+      background: rgba(20, 22, 26, 0.94);
+      border: 2px solid #e6c24a;
+      color: #fff6d6;
+      font: 700 13px/1.35 monospace;
+      padding: 7px 14px;
+      border-radius: 4px;
+      box-shadow: 0 4px 16px rgba(0,0,0,0.55);
+      pointer-events: none;
+      text-align: center;
+      white-space: nowrap;
+    }
+    #mcpe-update-banner.show { display: block; }
 </style>
 </head>
 <body>
+  <div id="mcpe-update-banner" aria-live="polite"></div>
+  <input id="mcpe-skin-file" type="file" accept="image/png" style="display:none" />
   <div id="wrap">
     <div id="status">Loading…</div>
     <canvas id="canvas" width="854" height="480" tabindex="-1"
@@ -2536,6 +2557,36 @@
       return n;
     }
 
+    var initialClientBuild = '';
+    var updateReloadTimer = null;
+    var updateBannerTargetMs = 0;
+    var updateBannerText = '';
+
+    function showUpdateCountdown(text, remainMs) {
+      var el = document.getElementById('mcpe-update-banner');
+      var target = Date.now() + Math.max(1500, remainMs);
+      if (updateBannerTargetMs && Math.abs(target - updateBannerTargetMs) < 1800 && updateBannerText === text) return;
+      updateBannerTargetMs = target;
+      updateBannerText = text || 'Server updating';
+      if (updateReloadTimer) clearInterval(updateReloadTimer);
+      function tickBanner() {
+        var left = Math.max(0, Math.ceil((updateBannerTargetMs - Date.now()) / 1000));
+        if (el) {
+          el.textContent = left > 0
+            ? (updateBannerText + ' - reloading in ' + left + 's...')
+            : (updateBannerText + ' - reloading...');
+          el.classList.add('show');
+        }
+        if (left <= 0) {
+          clearInterval(updateReloadTimer);
+          updateReloadTimer = null;
+          try { window.location.reload(); } catch (e) {}
+        }
+      }
+      tickBanner();
+      updateReloadTimer = setInterval(tickBanner, 500);
+    }
+
     function refreshSocialSummary() {
       if (!url) return;
       fetch(url + '/social', { cache: 'no-store', headers: authHeaders() })
@@ -2550,8 +2601,27 @@
           socialSummary.latestIncomingDmId = tok ? (Number(d.latestIncomingDmId) || 0) : 0;
           if (tok && Array.isArray(d.dmThreads)) dmThreads = d.dmThreads;
           else if (!tok) dmThreads = [];
+          if (d.updateNotice && Number(d.updateNotice.reloadAt) > 0) {
+            var sNow = Number(d.updateNotice.serverNow) || Date.now();
+            var rem = Number(d.updateNotice.reloadAt) - sNow;
+            if (rem > 0) showUpdateCountdown(String(d.updateNotice.text || 'Server updating'), rem);
+          } else if (typeof d.clientBuild === 'string' && d.clientBuild) {
+            if (!initialClientBuild) {
+              initialClientBuild = d.clientBuild;
+            } else if (initialClientBuild !== d.clientBuild && !updateReloadTimer) {
+              showUpdateCountdown('Game updated', 4000);
+            }
+          }
         })
         .catch(function () {});
+    }
+
+    // Keep signed-in presence & update checks alive across Home Screen, Worlds, Options, and in-game.
+    if (url) {
+      setTimeout(refreshSocialSummary, 400);
+      setInterval(function () {
+        if (!summaryPoll) refreshSocialSummary();
+      }, 10000);
     }
 
     function refreshDmMessages() {
@@ -2848,6 +2918,7 @@
           refreshPlayers();
           refreshSocialSummary();
           if (window.mcpeLobby && window.mcpeLobby.refreshNow) window.mcpeLobby.refreshNow();
+          if (window.mcpeSkins && window.mcpeSkins.onAuthChange) window.mcpeSkins.onAuthChange();
           authStatus = OK;
         }).catch(function () {
           authError = 'Could not reach the server list';
@@ -2874,6 +2945,415 @@
       if (tok && mine.indexOf(id) >= 0) return true;
       return !!owners()[id];
     }
+
+    // --- Skins system (#82847): 10 presets + custom 64x32/64x64 PNG upload + multiplayer sync ---
+    var SKIN_PRESET_PATHS = {
+      steve: 'mob/char.png',
+      alex: 'mob/skins/alex.png',
+      tuxedo: 'mob/skins/tuxedo.png',
+      knight: 'mob/skins/knight.png',
+      creeper: 'mob/skins/creeper.png',
+      enderman: 'mob/skins/enderman.png',
+      astronaut: 'mob/skins/astronaut.png',
+      miner: 'mob/skins/miner.png',
+      zombie: 'mob/zombie.png',
+      pigman: 'mob/pigzombie.png'
+    };
+    var localSkinName = 'steve';
+    var localCustomDataUrl = '';
+    var localHasCustom = false;
+    var skinStatusMsg = '64x32 or 64x64 PNG';
+    var skinStatusOk = true;
+    var skinCatalogVer = 1;
+    var skinsIndex = {};      // lowerUser -> { skin, ver }
+    var skinRgbaCache = {};   // cacheKey -> Uint8Array(8192)
+    var skinFetchBusy = {};   // cacheKey -> true
+
+    try {
+      var savedSk = localStorage.getItem('mcpe.skin');
+      if (savedSk && (savedSk === 'custom' || SKIN_PRESET_PATHS[savedSk])) localSkinName = savedSk;
+      var savedCustom = localStorage.getItem('mcpe.skin.custom');
+      if (savedCustom && savedCustom.indexOf('data:image/png;base64,') === 0) {
+        localCustomDataUrl = savedCustom;
+        localHasCustom = true;
+      }
+    } catch (e) {}
+
+    function regionHasTransparency(data, w, rx, ry, rw, rh) {
+      for (var y = ry; y < ry + rh; y++) {
+        for (var x = rx; x < rx + rw; x++) {
+          if (data[(y * w + x) * 4 + 3] < 250) return true;
+        }
+      }
+      return false;
+    }
+
+    function compositeOverlay(srcData, sw, dstData, sx, sy, dx, dy, rw, rh) {
+      // Only composite if overlay has transparent pixels (avoids solid black/white opaque junk in old skins)
+      if (!regionHasTransparency(srcData, sw, sx, sy, rw, rh)) return;
+      for (var y = 0; y < rh; y++) {
+        for (var x = 0; x < rw; x++) {
+          var si = ((sy + y) * sw + (sx + x)) * 4;
+          var a = srcData[si + 3];
+          if (a >= 128) {
+            var di = ((dy + y) * 64 + (dx + x)) * 4;
+            dstData[di] = srcData[si];
+            dstData[di + 1] = srcData[si + 1];
+            dstData[di + 2] = srcData[si + 2];
+            dstData[di + 3] = 255;
+          }
+        }
+      }
+    }
+
+    function normalizeSkinImageTo64x32(img) {
+      var w = img.naturalWidth || img.width || 0;
+      var h = img.naturalHeight || img.height || 0;
+      var isClassic = (w === 64 && h === 32);
+      var isModern = (w === 64 && h === 64);
+      var isHdClassic = (w === 128 && h === 64);
+      var isHdModern = (w === 128 && h === 128);
+      if (!isClassic && !isModern && !isHdClassic && !isHdModern) {
+        return { error: 'Use a 64x32 or 64x64 Minecraft skin PNG' };
+      }
+      var srcCanvas = document.createElement('canvas');
+      var sw = 64, sh = (isModern || isHdModern) ? 64 : 32;
+      srcCanvas.width = sw;
+      srcCanvas.height = sh;
+      var sctx = srcCanvas.getContext('2d');
+      sctx.imageSmoothingEnabled = false;
+      sctx.clearRect(0, 0, sw, sh);
+      sctx.drawImage(img, 0, 0, sw, sh);
+      var sImg = sctx.getImageData(0, 0, sw, sh);
+
+      var dstCanvas = document.createElement('canvas');
+      dstCanvas.width = 64;
+      dstCanvas.height = 32;
+      var dctx = dstCanvas.getContext('2d');
+      dctx.imageSmoothingEnabled = false;
+      dctx.drawImage(srcCanvas, 0, 0, 64, 32, 0, 0, 64, 32);
+      var dImg = dctx.getImageData(0, 0, 64, 32);
+
+      // MCPE 0.6.1 HumanoidModel does not render the separate hat/outer layer boxes,
+      // so flatten alpha overlays cleanly onto the base layer!
+      compositeOverlay(sImg.data, sw, dImg.data, 32, 0, 0, 0, 32, 16); // Hat -> Head
+      if (sh === 64) {
+        compositeOverlay(sImg.data, sw, dImg.data, 16, 32, 16, 16, 24, 16); // Jacket -> Body
+        compositeOverlay(sImg.data, sw, dImg.data, 40, 32, 40, 16, 16, 16); // Right sleeve -> Arm
+        compositeOverlay(sImg.data, sw, dImg.data, 0, 32, 0, 16, 16, 16);   // Right pant -> Leg
+      }
+      dctx.putImageData(dImg, 0, 0);
+      return {
+        rgba: new Uint8Array(dImg.data.buffer.slice(0)),
+        dataUrl: dstCanvas.toDataURL('image/png')
+      };
+    }
+
+    function decodeDataUrlToCache(dataUrl, cacheKey, onDone) {
+      var img = new Image();
+      img.onload = function () {
+        var res = normalizeSkinImageTo64x32(img);
+        if (!res.error) {
+          skinRgbaCache[cacheKey] = res.rgba;
+          skinCatalogVer++;
+          if (onDone) onDone(true);
+        } else if (onDone) onDone(false);
+      };
+      img.onerror = function () { if (onDone) onDone(false); };
+      img.src = dataUrl;
+    }
+
+    if (localCustomDataUrl) {
+      decodeDataUrlToCache(localCustomDataUrl, '__self__:1');
+    }
+
+    function ensureRemoteCustomSkin(userLow, ver) {
+      var key = userLow + ':' + ver;
+      if (skinRgbaCache[key] || skinFetchBusy[key] || !url) return;
+      skinFetchBusy[key] = true;
+      var img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = function () {
+        delete skinFetchBusy[key];
+        var res = normalizeSkinImageTo64x32(img);
+        if (!res.error) {
+          skinRgbaCache[key] = res.rgba;
+          skinCatalogVer++;
+        }
+      };
+      img.onerror = function () {
+        delete skinFetchBusy[key];
+      };
+      img.src = url + '/skins/' + encodeURIComponent(userLow) + '.png?v=' + encodeURIComponent(String(ver));
+    }
+
+    function refreshSkinsIndex() {
+      if (!url) return;
+      fetch(url + '/skins', { cache: 'no-store' })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (d) {
+          if (!d || !d.skins) return;
+          var changed = false;
+          for (var u in d.skins) {
+            var prev = skinsIndex[u];
+            var cur = d.skins[u];
+            if (!prev || prev.skin !== cur.skin || prev.ver !== cur.ver) changed = true;
+          }
+          skinsIndex = d.skins;
+          if (changed) skinCatalogVer++;
+        })
+        .catch(function () {});
+    }
+
+    function refreshMySkin() {
+      if (!url || !tok) return;
+      fetch(url + '/skin', { cache: 'no-store', headers: authHeaders() })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (d) {
+          if (!d || !d.ok) return;
+          if (d.skin && (d.skin === 'custom' || SKIN_PRESET_PATHS[d.skin])) {
+            localSkinName = d.skin;
+            try { localStorage.setItem('mcpe.skin', localSkinName); } catch (e) {}
+          }
+          localHasCustom = !!d.hasCustom || !!localCustomDataUrl;
+          if (me) {
+            var low = me.toLowerCase();
+            var ver = Number(d.ver) || 1;
+            skinsIndex[low] = { skin: localSkinName, ver: ver };
+            if (d.hasCustom) {
+              ensureRemoteCustomSkin(low, ver);
+            }
+          }
+          skinCatalogVer++;
+        })
+        .catch(function () {});
+    }
+
+    if (url) {
+      setTimeout(function () { refreshSkinsIndex(); if (tok) refreshMySkin(); }, 500);
+      setInterval(refreshSkinsIndex, 15000);
+    }
+
+    var skinFileInput = document.getElementById('mcpe-skin-file');
+    if (skinFileInput) {
+      skinFileInput.addEventListener('change', function () {
+        var f = skinFileInput.files && skinFileInput.files[0];
+        skinFileInput.value = '';
+        if (!f) return;
+        if (f.size > 512 * 1024) {
+          skinStatusMsg = 'File too large (max 512 KB)';
+          skinStatusOk = false;
+          return;
+        }
+        var reader = new FileReader();
+        reader.onload = function () {
+          var img = new Image();
+          img.onload = function () {
+            var norm = normalizeSkinImageTo64x32(img);
+            if (norm.error) {
+              skinStatusMsg = norm.error;
+              skinStatusOk = false;
+              return;
+            }
+            localCustomDataUrl = norm.dataUrl;
+            localHasCustom = true;
+            localSkinName = 'custom';
+            skinCatalogVer++;
+            var selfKey = '__self__:' + skinCatalogVer;
+            skinRgbaCache[selfKey] = norm.rgba;
+            skinRgbaCache['__self__:latest'] = norm.rgba;
+            try {
+              localStorage.setItem('mcpe.skin', 'custom');
+              localStorage.setItem('mcpe.skin.custom', norm.dataUrl);
+            } catch (e) {}
+            if (tok && url) {
+              skinStatusMsg = 'Uploading custom skin...';
+              skinStatusOk = true;
+              fetch(url + '/skin', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ token: tok, skin: 'custom', pngBase64: norm.dataUrl })
+              })
+                .then(function (r) { return r.json().then(function (b) { return { ok: r.ok, body: b }; }); })
+                .then(function (res) {
+                  if (res.ok && res.body && res.body.ok) {
+                    var low = me ? me.toLowerCase() : '';
+                    var ver = Number(res.body.ver) || skinCatalogVer;
+                    if (low) {
+                      skinsIndex[low] = { skin: 'custom', ver: ver };
+                      skinRgbaCache[low + ':' + ver] = norm.rgba;
+                    }
+                    skinStatusMsg = 'Custom skin saved';
+                    skinStatusOk = true;
+                    skinCatalogVer++;
+                  } else {
+                    skinStatusMsg = (res.body && res.body.error) || 'Upload failed';
+                    skinStatusOk = false;
+                  }
+                })
+                .catch(function () {
+                  skinStatusMsg = 'Saved locally (offline)';
+                  skinStatusOk = true;
+                });
+            } else {
+              skinStatusMsg = 'Custom skin applied (sign in to share)';
+              skinStatusOk = true;
+            }
+          };
+          img.onerror = function () {
+            skinStatusMsg = 'Could not read PNG image';
+            skinStatusOk = false;
+          };
+          img.src = reader.result;
+        };
+        reader.readAsDataURL(f);
+      });
+    }
+
+    window.mcpeSkins = {
+      selected: function () { return localSkinName; },
+      hasCustom: function () { return localHasCustom; },
+      version: function () { return skinCatalogVer | 0; },
+      statusMsg: function () { return skinStatusMsg; },
+      statusOk: function () { return skinStatusOk; },
+      onAuthChange: function () {
+        if (tok) refreshMySkin();
+        refreshSkinsIndex();
+      },
+      refreshAll: function () {
+        refreshSkinsIndex();
+        if (tok) refreshMySkin();
+      },
+      select: function (name) {
+        var sk = String(name || 'steve').trim().toLowerCase();
+        if (sk !== 'custom' && !SKIN_PRESET_PATHS[sk]) sk = 'steve';
+        if (sk === 'custom' && !localHasCustom) {
+          skinStatusMsg = 'Upload a PNG first';
+          skinStatusOk = false;
+          return;
+        }
+        localSkinName = sk;
+        try { localStorage.setItem('mcpe.skin', sk); } catch (e) {}
+        skinCatalogVer++;
+        if (me) {
+          var low = me.toLowerCase();
+          var prevVer = (skinsIndex[low] && skinsIndex[low].ver) || 0;
+          skinsIndex[low] = { skin: sk, ver: prevVer + 1 };
+        }
+        if (tok && url) {
+          skinStatusMsg = 'Saving...';
+          skinStatusOk = true;
+          fetch(url + '/skin', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ token: tok, skin: sk })
+          })
+            .then(function (r) { return r.json().then(function (b) { return { ok: r.ok, body: b }; }); })
+            .then(function (res) {
+              if (res.ok && res.body && res.body.ok) {
+                if (me) skinsIndex[me.toLowerCase()] = { skin: res.body.skin, ver: Number(res.body.ver) || 1 };
+                skinStatusMsg = 'Saved to account';
+                skinStatusOk = true;
+                skinCatalogVer++;
+              } else {
+                skinStatusMsg = (res.body && res.body.error) || 'Could not save';
+                skinStatusOk = false;
+              }
+            })
+            .catch(function () {
+              skinStatusMsg = 'Applied locally';
+              skinStatusOk = true;
+            });
+        } else {
+          skinStatusMsg = 'Applied (sign in to share)';
+          skinStatusOk = true;
+        }
+      },
+      upload: function () {
+        var el = document.getElementById('mcpe-skin-file');
+        if (el) el.click();
+      },
+      // For E2E tests / programmatic upload without native OS file dialog
+      uploadDataUrl: function (dataUrl) {
+        return new Promise(function (resolve) {
+          var img = new Image();
+          img.onload = function () {
+            var norm = normalizeSkinImageTo64x32(img);
+            if (norm.error) { skinStatusMsg = norm.error; skinStatusOk = false; resolve({ ok: false, error: norm.error }); return; }
+            localCustomDataUrl = norm.dataUrl;
+            localHasCustom = true;
+            localSkinName = 'custom';
+            skinCatalogVer++;
+            skinRgbaCache['__self__:latest'] = norm.rgba;
+            try { localStorage.setItem('mcpe.skin', 'custom'); localStorage.setItem('mcpe.skin.custom', norm.dataUrl); } catch (e) {}
+            if (tok && url) {
+              fetch(url + '/skin', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ token: tok, skin: 'custom', pngBase64: norm.dataUrl })
+              }).then(function (r) { return r.json(); }).then(function (b) {
+                if (b && b.ok && me) {
+                  var low = me.toLowerCase();
+                  skinsIndex[low] = { skin: 'custom', ver: Number(b.ver) || skinCatalogVer };
+                  skinRgbaCache[low + ':' + skinsIndex[low].ver] = norm.rgba;
+                }
+                skinStatusMsg = (b && b.ok) ? 'Custom skin saved' : ((b && b.error) || 'Upload failed');
+                skinStatusOk = !!(b && b.ok);
+                skinCatalogVer++;
+                resolve(b || { ok: false });
+              }).catch(function () { resolve({ ok: false }); });
+            } else {
+              skinStatusMsg = 'Custom skin applied';
+              skinStatusOk = true;
+              resolve({ ok: true });
+            }
+          };
+          img.onerror = function () { resolve({ ok: false, error: 'bad image' }); };
+          img.src = dataUrl;
+        });
+      },
+      resolveForPlayer: function (name) {
+        var low = String(name || '').trim().toLowerCase();
+        var isSelf = (low === '__self__' || (me && low === me.toLowerCase()));
+        if (isSelf) {
+          if (localSkinName === 'custom') {
+            if (skinRgbaCache['__self__:latest']) return 'custom:__self__:' + skinCatalogVer;
+            if (me) {
+              var myEntry = skinsIndex[me.toLowerCase()];
+              if (myEntry && myEntry.skin === 'custom') {
+                var mk = me.toLowerCase() + ':' + (myEntry.ver || 1);
+                if (skinRgbaCache[mk]) return 'custom:' + mk;
+                ensureRemoteCustomSkin(me.toLowerCase(), myEntry.ver || 1);
+              }
+            }
+            if (skinRgbaCache['__self__:1']) return 'custom:__self__:1';
+            return 'mob/char.png';
+          }
+          return SKIN_PRESET_PATHS[localSkinName] || 'mob/char.png';
+        }
+        var entry = skinsIndex[low];
+        if (!entry || !entry.skin) return 'mob/char.png';
+        if (entry.skin === 'custom') {
+          var ver = entry.ver || 1;
+          var key = low + ':' + ver;
+          if (skinRgbaCache[key]) return 'custom:' + key;
+          ensureRemoteCustomSkin(low, ver);
+          return 'mob/char.png';
+        }
+        return SKIN_PRESET_PATHS[entry.skin] || 'mob/char.png';
+      },
+      getCustomRgba: function (key) {
+        var arr = skinRgbaCache[key];
+        if (!arr && key.indexOf('__self__:') === 0) arr = skinRgbaCache['__self__:latest'] || skinRgbaCache['__self__:1'];
+        return (arr && arr.length === 8192) ? arr : null;
+      },
+      copyCustomRgba: function (key, ptr) {
+        var arr = window.mcpeSkins.getCustomRgba(key);
+        if (!arr || !window.Module || !Module.HEAPU8) return 0;
+        Module.HEAPU8.set(arr, ptr);
+        return 1;
+      }
+    };
 
     window.mcpeServers = {
       enabled: function () { return !!url; },

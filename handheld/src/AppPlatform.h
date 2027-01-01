@@ -238,6 +238,17 @@ public:
 		return "<getPlatformStringVar NotImplemented>";
 	}
 
+	// Skins system (#82847)
+	virtual std::string selectedSkin() { return "steve"; }
+	virtual bool hasCustomSkin() { return false; }
+	virtual int skinCatalogVersion() { return 0; }
+	virtual std::string skinStatusMessage() { return ""; }
+	virtual bool skinStatusOk() { return true; }
+	virtual void selectSkin(const std::string& skinId) {}
+	virtual void uploadCustomSkin() {}
+	virtual std::string resolvePlayerSkin(const std::string& playerName) { return "mob/char.png"; }
+	virtual bool copyCustomSkinRgba(const std::string& key, unsigned char* dst8192) { return false; }
+
 	virtual void showKeyboard() {
 		keyboardVisible = true;
 	}

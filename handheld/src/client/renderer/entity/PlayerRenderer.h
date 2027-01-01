@@ -16,6 +16,7 @@ public:
 	virtual void setupRotations(Entity* mob, float bob, float bodyRot, float a);
 
 	virtual void renderName(Mob* mob, float x, float y, float z);
+	virtual std::string getMobTexture(Mob* mob);
 	virtual void onGraphicsReset();
 private:
 	HumanoidModel* armorParts1;

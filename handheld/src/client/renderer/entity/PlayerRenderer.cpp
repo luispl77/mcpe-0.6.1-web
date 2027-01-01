@@ -1,5 +1,7 @@
 #include "PlayerRenderer.h"
 #include "EntityRenderDispatcher.h"
+#include "../../Minecraft.h"
+#include "../../../AppPlatform.h"
 #include "../../Options.h"
 #include "../../gui/ChatMentions.h"
 #include "../../../world/entity/player/Player.h"
@@ -83,6 +85,16 @@ int PlayerRenderer::prepareArmor(Mob* mob, int layer, float a) {
 		return 15; */
 
 	return 1;
+}
+
+std::string PlayerRenderer::getMobTexture(Mob* mob) {
+	Player* player = (Player*)mob;
+	if (entityRenderDispatcher && entityRenderDispatcher->minecraft && entityRenderDispatcher->minecraft->platform()) {
+		const bool isLocal = ((void*)mob == (void*)entityRenderDispatcher->minecraft->player);
+		std::string resolved = entityRenderDispatcher->minecraft->platform()->resolvePlayerSkin(isLocal ? "__self__" : player->name);
+		if (!resolved.empty()) return resolved;
+	}
+	return mob->getTexture();
 }
 
 void PlayerRenderer::onGraphicsReset() {

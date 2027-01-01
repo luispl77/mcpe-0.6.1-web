@@ -63,6 +63,7 @@ public:
 private:
 	TextureMap idMap;
 	TextureImageMap loadedImages;
+	std::map<std::string, int> customSkinVersions;
 
 	Options* options;
 	AppPlatform* platform;

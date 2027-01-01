@@ -111,11 +111,16 @@ void PlayersList::renderItem(int i, int x, int y, int h, Tesselator& t) {
 		subtitle = "Friend request sent";
 		subColor = 0xff909090;
 	} else if (p.online) {
-		subtitle = "Playing in " + (p.serverName.empty() ? std::string("a world") : p.serverName);
-		std::string modeLabel = capitalizeMode(p.serverMode);
-		if (!modeLabel.empty()) subtitle += " (" + modeLabel + ")";
-		if (p.locked) subtitle += " - Password";
-		subColor = 0xffcccc90;
+		if (p.route == 0) {
+			subtitle = "In menus";
+			subColor = 0xff98e898;
+		} else {
+			subtitle = "Playing in " + (p.serverName.empty() ? std::string("a world") : p.serverName);
+			std::string modeLabel = capitalizeMode(p.serverMode);
+			if (!modeLabel.empty()) subtitle += " (" + modeLabel + ")";
+			if (p.locked) subtitle += " - Password";
+			subColor = 0xffcccc90;
+		}
 	} else if (isMod) {
 		subtitle = "Moderator";
 		subColor = 0xff55aacc;

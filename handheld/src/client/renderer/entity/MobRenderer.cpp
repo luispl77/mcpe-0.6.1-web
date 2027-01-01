@@ -68,7 +68,7 @@ void MobRenderer::render(Entity* e, float x, float y, float z, float rot, float 
 
 	if (ws > 1) ws = 1;
 
-	bindTexture(mob->getTexture());
+	bindTexture(getMobTexture(mob));
 	//glEnable2(GL_ALPHA_TEST);
 
 	model->prepareMobModel(mob, wp, ws, a);
@@ -165,6 +165,10 @@ float MobRenderer::getBob(Mob* mob, float a) {
 }
 
 void MobRenderer::additionalRendering(Mob* mob, float a) {
+}
+
+std::string MobRenderer::getMobTexture(Mob* mob) {
+	return mob->getTexture();
 }
 
 void MobRenderer::onGraphicsReset() {

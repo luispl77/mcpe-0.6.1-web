@@ -185,11 +185,12 @@ void ItemRenderer::renderGuiItem(Font* font, Textures* textures, const ItemInsta
 		bool wasOverridden = t.isOverridden();
 		if (wasOverridden)
 			t.endOverrideAndDraw();
-		glEnable2(GL_BLEND);
 		glColor4f2(1, 1, 1, 1);
 		renderGuiItemCorrect(font, textures, item, int(x), int(y));
-		if (wasOverridden)
+		if (wasOverridden) {
+			textures->loadAndBindTexture("gui/gui_blocks.png");
 			t.beginOverride();
+		}
 		return;
 	}
 

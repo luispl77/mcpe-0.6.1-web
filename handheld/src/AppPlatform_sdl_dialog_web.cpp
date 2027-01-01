@@ -600,3 +600,117 @@ void AppPlatform_sdl::hideKeyboard()
 	mcpe_keyboard_hide();
 	AppPlatform::hideKeyboard();
 }
+
+/* -------------------------------------------------------------------------
+ * Skins system (#82847) — bridge to window.mcpeSkins in shell.html
+ * ------------------------------------------------------------------------- */
+
+EM_JS(char*, mcpe_skin_selected_js, (), {
+	var s = (window.mcpeSkins && window.mcpeSkins.selected) ? window.mcpeSkins.selected() : 'steve';
+	var len = lengthBytesUTF8(s) + 1;
+	var ptr = _malloc(len);
+	stringToUTF8(s, ptr, len);
+	return ptr;
+});
+
+EM_JS(int, mcpe_skin_has_custom_js, (), {
+	return (window.mcpeSkins && window.mcpeSkins.hasCustom && window.mcpeSkins.hasCustom()) ? 1 : 0;
+});
+
+EM_JS(int, mcpe_skin_version_js, (), {
+	return (window.mcpeSkins && window.mcpeSkins.version) ? (window.mcpeSkins.version() | 0) : 0;
+});
+
+EM_JS(char*, mcpe_skin_status_msg_js, (), {
+	var s = (window.mcpeSkins && window.mcpeSkins.statusMsg) ? window.mcpeSkins.statusMsg() : '';
+	var len = lengthBytesUTF8(s) + 1;
+	var ptr = _malloc(len);
+	stringToUTF8(s, ptr, len);
+	return ptr;
+});
+
+EM_JS(int, mcpe_skin_status_ok_js, (), {
+	return (window.mcpeSkins && window.mcpeSkins.statusOk && window.mcpeSkins.statusOk()) ? 1 : 0;
+});
+
+EM_JS(void, mcpe_skin_select_js, (const char* idPtr), {
+	if (window.mcpeSkins && window.mcpeSkins.select)
+		window.mcpeSkins.select(UTF8ToString(idPtr));
+});
+
+EM_JS(void, mcpe_skin_upload_js, (), {
+	if (window.mcpeSkins && window.mcpeSkins.upload)
+		window.mcpeSkins.upload();
+});
+
+EM_JS(char*, mcpe_skin_resolve_js, (const char* namePtr), {
+	var s = (window.mcpeSkins && window.mcpeSkins.resolveForPlayer)
+		? window.mcpeSkins.resolveForPlayer(UTF8ToString(namePtr))
+		: 'mob/char.png';
+	var len = lengthBytesUTF8(s) + 1;
+	var ptr = _malloc(len);
+	stringToUTF8(s, ptr, len);
+	return ptr;
+});
+
+EM_JS(int, mcpe_skin_copy_rgba_js, (const char* keyPtr, unsigned char* dstPtr), {
+	if (!window.mcpeSkins || !window.mcpeSkins.getCustomRgba) return 0;
+	var arr = window.mcpeSkins.getCustomRgba(UTF8ToString(keyPtr));
+	if (!arr || arr.length !== 8192) return 0;
+	HEAPU8.set(arr, dstPtr);
+	return 1;
+});
+
+static std::string takeMallocStringSkin(char* p)
+{
+	if (!p) return "";
+	std::string out(p);
+	free(p);
+	return out;
+}
+
+std::string AppPlatform_sdl::selectedSkin()
+{
+	return takeMallocStringSkin(mcpe_skin_selected_js());
+}
+
+bool AppPlatform_sdl::hasCustomSkin()
+{
+	return mcpe_skin_has_custom_js() != 0;
+}
+
+int AppPlatform_sdl::skinCatalogVersion()
+{
+	return mcpe_skin_version_js();
+}
+
+std::string AppPlatform_sdl::skinStatusMessage()
+{
+	return takeMallocStringSkin(mcpe_skin_status_msg_js());
+}
+
+bool AppPlatform_sdl::skinStatusOk()
+{
+	return mcpe_skin_status_ok_js() != 0;
+}
+
+void AppPlatform_sdl::selectSkin(const std::string& skinId)
+{
+	mcpe_skin_select_js(skinId.c_str());
+}
+
+void AppPlatform_sdl::uploadCustomSkin()
+{
+	mcpe_skin_upload_js();
+}
+
+std::string AppPlatform_sdl::resolvePlayerSkin(const std::string& playerName)
+{
+	return takeMallocStringSkin(mcpe_skin_resolve_js(playerName.c_str()));
+}
+
+bool AppPlatform_sdl::copyCustomSkinRgba(const std::string& key, unsigned char* dst8192)
+{
+	if (!dst8192) return false;
+	return mcpe_skin_copy_rgba_js(key.c_str(), dst8192) != 0;
+}

@@ -41,6 +41,7 @@ void Textures::clear()
 	}
 	idMap.clear();
 	loadedImages.clear();
+	customSkinVersions.clear();
 
 	lastBoundTexture = Textures::InvalidId;
 }
@@ -62,6 +63,39 @@ TextureId Textures::loadAndBindTexture( const std::string& resourceName )
 
 TextureId Textures::loadTexture( const std::string& resourceName, bool inTextureFolder /* = true */ )
 {
+	// Dynamic custom player skins ("custom:<user>:<ver>") uploaded in-place without leaking GL textures.
+	if (resourceName.compare(0, 7, "custom:") == 0) {
+		std::string key = resourceName.substr(7);
+		size_t sep = key.rfind(':');
+		std::string baseKey = (sep != std::string::npos) ? ("custom:" + key.substr(0, sep)) : resourceName;
+		int ver = (sep != std::string::npos) ? atoi(key.substr(sep + 1).c_str()) : 1;
+		TextureMap::iterator cit = idMap.find(baseKey);
+		std::map<std::string, int>::iterator vit = customSkinVersions.find(baseKey);
+		if (cit != idMap.end() && cit->second != Textures::InvalidId && vit != customSkinVersions.end() && vit->second == ver) {
+			return cit->second;
+		}
+		unsigned char rgba[64 * 32 * 4];
+		if (platform && platform->copyCustomSkinRgba(key, rgba)) {
+			TextureId id;
+			if (cit != idMap.end() && cit->second != Textures::InvalidId) {
+				id = cit->second;
+				bind(id);
+			} else {
+				glGenTextures(1, &id);
+				bind(id);
+				glTexParameteri2(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+				glTexParameteri2(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+				glTexParameteri2(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+				glTexParameteri2(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+				idMap[baseKey] = id;
+			}
+			glTexImage2D2(GL_TEXTURE_2D, 0, GL_RGBA, 64, 32, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+			customSkinVersions[baseKey] = ver;
+			return id;
+		}
+		return loadTexture("mob/char.png", true);
+	}
+
 	TextureMap::iterator it = idMap.find(resourceName);
 	if (it != idMap.end())
 		return it->second;

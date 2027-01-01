@@ -115,6 +115,16 @@ public:
 	std::string dmMessageRecords();
 	void sendDm(const std::string& peer, const std::string& text);
 
+	std::string selectedSkin();
+	bool hasCustomSkin();
+	int skinCatalogVersion();
+	std::string skinStatusMessage();
+	bool skinStatusOk();
+	void selectSkin(const std::string& skinId);
+	void uploadCustomSkin();
+	std::string resolvePlayerSkin(const std::string& playerName);
+	bool copyCustomSkinRgba(const std::string& key, unsigned char* dst8192);
+
 	BinaryBlob readAssetFile(const std::string& filename);
 	TextureData loadTexture(const std::string& filename_, bool textureFolder);
 	void saveScreenshot(const std::string& filename, int glWidth, int glHeight);

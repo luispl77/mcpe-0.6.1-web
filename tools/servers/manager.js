@@ -54,6 +54,63 @@ const MAX_AWAKE    = Number(process.env.MCPE_MAX_AWAKE || 24);
 const PORT_FIRST   = Number(process.env.MCPE_PORT_FIRST || 19150);
 const PORT_LAST    = Number(process.env.MCPE_PORT_LAST  || 19199);
 const MAX_BODY     = 4096;
+const MAX_SKIN_BODY = 96 * 1024;
+const MAX_SKIN_BYTES = 64 * 1024;
+const SKIN_PRESETS = new Set([
+	'steve', 'alex', 'tuxedo', 'knight', 'creeper',
+	'enderman', 'astronaut', 'miner', 'zombie', 'pigman'
+]);
+const SKINS_DIR = path.join(ROOT, 'skins');
+const UPDATE_NOTICE_FILE = path.join(ROOT, 'update-notice.json');
+const WEB_PRESENCE_TTL_MS = 25000;
+const webPresence = new Map(); // lowerUser -> lastSeenMs
+let updateNoticeCache = { checkedAt: 0, mtimeMs: -1, data: null };
+
+function findAccountByLower(key) {
+	return accounts.get(String(key || "").toLowerCase()) || null;
+}
+
+function touchPresence(acc) {
+	if (!acc || !acc.user) return;
+	webPresence.set(acc.user.toLowerCase(), Date.now());
+}
+
+function isWebOnline(userKey, now) {
+	const ts = webPresence.get(userKey);
+	return !!ts && (now - ts) < WEB_PRESENCE_TTL_MS;
+}
+
+function customSkinPath(userKey) {
+	return path.join(SKINS_DIR, userKey + '.png');
+}
+
+function hasCustomSkinFile(userKey) {
+	try { return fs.existsSync(customSkinPath(userKey)); } catch (e) { return false; }
+}
+
+function normalizeSkinName(v) {
+	const s = typeof v === 'string' ? v.trim().toLowerCase() : '';
+	if (s === 'custom' || SKIN_PRESETS.has(s)) return s;
+	return 'steve';
+}
+
+function readUpdateNotice() {
+	const now = Date.now();
+	if (now - updateNoticeCache.checkedAt < 1000) return updateNoticeCache.data;
+	updateNoticeCache.checkedAt = now;
+	try {
+		const st = fs.statSync(UPDATE_NOTICE_FILE);
+		if (st.mtimeMs !== updateNoticeCache.mtimeMs) {
+			updateNoticeCache.mtimeMs = st.mtimeMs;
+			const raw = JSON.parse(fs.readFileSync(UPDATE_NOTICE_FILE, 'utf8'));
+			updateNoticeCache.data = (raw && typeof raw === 'object') ? raw : null;
+		}
+	} catch (e) {
+		updateNoticeCache.mtimeMs = -1;
+		updateNoticeCache.data = null;
+	}
+	return updateNoticeCache.data;
+}
 
 /* A world with nobody in it is a world that should not still be costing a
  * process and a disk. The lobby knows who is connected; this only knows how
@@ -176,7 +233,9 @@ function loadAccounts() {
 				bannedAt: Number(a.bannedAt) || 0,
 				friends: cleanList(a.friends),
 				friendRequestsIn: cleanList(a.friendRequestsIn),
-				friendRequestsOut: cleanList(a.friendRequestsOut)
+				friendRequestsOut: cleanList(a.friendRequestsOut),
+				skin: normalizeSkinName(a.skin),
+				skinVer: Math.max(0, Number(a.skinVer) || 0)
 			});
 		}
 	if (accounts.size) console.log('loaded %d account(s)', accounts.size);
@@ -450,6 +509,7 @@ function cleanChatText(value) {
 }
 
 function onlineSummary() {
+	const now = Date.now();
 	const seen = new Set();
 	const names = [];
 	for (const s of running.values()) {
@@ -460,6 +520,17 @@ function onlineSummary() {
 			seen.add(key);
 			names.push(pname);
 		}
+	}
+	for (const [key, ts] of webPresence.entries()) {
+		if (now - ts >= WEB_PRESENCE_TTL_MS) {
+			webPresence.delete(key);
+			continue;
+		}
+		if (seen.has(key)) continue;
+		const acc = findAccountByLower(key);
+		if (!acc || acc.banned) continue;
+		seen.add(key);
+		names.push(acc.user);
 	}
 	return { onlineCount: names.length, onlineNames: names };
 }
@@ -958,16 +1029,17 @@ function send(res, code, body) {
 	res.end(payload);
 }
 
-function readBody(req, done) {
+function readBody(req, done, maxBytes) {
+	const limit = maxBytes || MAX_BODY;
 	let size = 0;
 	const chunks = [];
 	req.on('data', (c) => {
 		size += c.length;
-		if (size > MAX_BODY) { done(undefined); req.destroy(); return; }
+		if (size > limit) { done(undefined); req.destroy(); return; }
 		chunks.push(c);
 	});
 	req.on('end', () => {
-		if (size > MAX_BODY) return;
+		if (size > limit) return;
 		try { done(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')); }
 		catch (e) { done(null); }
 	});
@@ -1019,14 +1091,18 @@ const server = http.createServer((req, res) => {
 	}
 
 	if (route === '/players' && req.method === 'GET') {
+		const now = Date.now();
 		const viewerAcc = accountFor(reqToken());
+		if (viewerAcc) touchPresence(viewerAcc);
 		const seenByLower = new Map();
 		const list = [];
+		let onlineCount = 0;
 		for (const s of running.values()) {
 			if (!s.child || !Array.isArray(s.activePlayers)) continue;
 			for (const pname of s.activePlayers) {
 				const key = pname.toLowerCase();
 				if (seenByLower.has(key)) continue;
+				const pAcc = findAccountByLower(key);
 				const rec = {
 					name: pname,
 					online: true,
@@ -1036,27 +1112,33 @@ const server = http.createServer((req, res) => {
 					locked: !!s.passwordHash,
 					moderator: isModeratorAccount(key),
 					banned: isBannedName(key),
-					friendStatus: friendRelation(viewerAcc, key)
+					friendStatus: friendRelation(viewerAcc, key),
+					skin: pAcc ? normalizeSkinName(pAcc.skin) : 'steve',
+					skinVer: pAcc ? (Number(pAcc.skinVer) || 0) : 0
 				};
 				seenByLower.set(key, rec);
 				list.push(rec);
+				onlineCount++;
 			}
 		}
-		const onlineCount = list.length;
 		for (const acc of accounts.values()) {
 			const key = acc.user.toLowerCase();
 			if (seenByLower.has(key)) continue;
+			const inMenu = !acc.banned && isWebOnline(key, now);
 			const rec = {
 				name: acc.user,
-				online: false,
+				online: inMenu,
 				serverId: '',
-				serverName: '',
+				serverName: inMenu ? 'Online' : '',
 				serverMode: '',
 				locked: false,
 				moderator: isModeratorAccount(key),
 				banned: isBannedName(key),
-				friendStatus: friendRelation(viewerAcc, key)
+				friendStatus: friendRelation(viewerAcc, key),
+				skin: normalizeSkinName(acc.skin),
+				skinVer: Number(acc.skinVer) || 0
 			};
+			if (inMenu) onlineCount++;
 			seenByLower.set(key, rec);
 			list.push(rec);
 		}
@@ -1088,9 +1170,10 @@ const server = http.createServer((req, res) => {
 	}
 
 	if (route === '/social' && req.method === 'GET') {
+		const viewerAcc = accountFor(reqToken());
+		if (viewerAcc) touchPresence(viewerAcc);
 		const sum = onlineSummary();
 		const last = chatMessages.length ? chatMessages[chatMessages.length - 1] : null;
-		const viewerAcc = accountFor(reqToken());
 		let pendingFriendRequests = 0;
 		let dmSum = { threads: [], latestIncomingDmId: 0 };
 		if (viewerAcc) {
@@ -1098,6 +1181,14 @@ const server = http.createServer((req, res) => {
 			pendingFriendRequests = viewerAcc.friendRequestsIn.length;
 			dmSum = dmSummaryFor(viewerAcc);
 		}
+		const notice = readUpdateNotice();
+		const now = Date.now();
+		const activeNotice = (notice && Number(notice.reloadAt) > now)
+			? { text: String(notice.text || 'Server updating'), reloadAt: Number(notice.reloadAt), serverNow: now }
+			: null;
+		const clientBuild = (notice && typeof notice.build === 'string' && notice.build)
+			? notice.build
+			: (process.env.MCPE_CLIENT_BUILD || '');
 		return send(res, 200, {
 			onlineCount: sum.onlineCount,
 			onlineNames: sum.onlineNames,
@@ -1108,8 +1199,101 @@ const server = http.createServer((req, res) => {
 			latestChatTs: last ? last.ts : 0,
 			pendingFriendRequests: pendingFriendRequests,
 			latestIncomingDmId: dmSum.latestIncomingDmId,
-			dmThreads: dmSum.threads
+			dmThreads: dmSum.threads,
+			clientBuild: clientBuild,
+			updateNotice: activeNotice
 		});
+	}
+
+	if (route === '/skins' && req.method === 'GET') {
+		const map = {};
+		for (const acc of accounts.values()) {
+			const sk = normalizeSkinName(acc.skin);
+			const ver = Number(acc.skinVer) || 0;
+			if (sk !== 'steve' || ver > 0) {
+				map[acc.user.toLowerCase()] = { skin: sk, ver: ver };
+			}
+		}
+		return send(res, 200, { ok: true, skins: map });
+	}
+
+	if (route.startsWith('/skins/') && route.endsWith('.png') && req.method === 'GET') {
+		const uname = route.slice('/skins/'.length, -'.png'.length).toLowerCase();
+		if (!/^[a-z0-9_]{1,24}$/.test(uname)) return send(res, 404, { error: 'not found' });
+		const fpath = customSkinPath(uname);
+		if (!fs.existsSync(fpath)) return send(res, 404, { error: 'no custom skin' });
+		try {
+			const data = fs.readFileSync(fpath);
+			res.writeHead(200, {
+				'content-type': 'image/png',
+				'content-length': data.length,
+				'access-control-allow-origin': '*',
+				'cache-control': 'public, max-age=60'
+			});
+			return res.end(data);
+		} catch (e) {
+			return send(res, 500, { error: 'read error' });
+		}
+	}
+
+	if (route === '/skin' && req.method === 'GET') {
+		const acc = accountFor(reqToken());
+		if (!acc) return send(res, 401, { error: 'Sign in first' });
+		touchPresence(acc);
+		const key = acc.user.toLowerCase();
+		return send(res, 200, {
+			ok: true,
+			skin: normalizeSkinName(acc.skin),
+			ver: Number(acc.skinVer) || 0,
+			hasCustom: hasCustomSkinFile(key)
+		});
+	}
+
+	if (route === '/skin' && req.method === 'POST') {
+		return readBody(req, (body) => {
+			if (body === undefined) return send(res, 413, { error: 'Skin file too large (max 64 KB PNG)' });
+			if (!body) return send(res, 400, { error: 'bad json' });
+			const acc = accountFor(body.token || reqToken());
+			if (!acc) return send(res, 401, { error: 'Sign in first' });
+			touchPresence(acc);
+			const key = acc.user.toLowerCase();
+			const requested = typeof body.skin === 'string' ? body.skin.trim().toLowerCase() : '';
+			if (requested === 'custom') {
+				if (typeof body.pngBase64 === 'string' && body.pngBase64.length > 0) {
+					const rawB64 = body.pngBase64.replace(/^data:image\/png;base64,/, '');
+					let buf;
+					try { buf = Buffer.from(rawB64, 'base64'); } catch (e) { return send(res, 400, { error: 'Invalid PNG data' }); }
+					if (!buf || buf.length < 24 || buf.length > MAX_SKIN_BYTES)
+						return send(res, 400, { error: 'Skin PNG must be under 64 KB' });
+					// Check PNG signature
+					if (!(buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47))
+						return send(res, 400, { error: 'File must be a valid PNG image' });
+					try {
+						fs.mkdirSync(SKINS_DIR, { recursive: true });
+						const tmp = customSkinPath(key) + '.tmp';
+						fs.writeFileSync(tmp, buf);
+						fs.renameSync(tmp, customSkinPath(key));
+					} catch (e) {
+						return send(res, 500, { error: 'Failed to save skin' });
+					}
+				} else if (!hasCustomSkinFile(key)) {
+					return send(res, 400, { error: 'Upload a PNG first' });
+				}
+				acc.skin = 'custom';
+			} else if (SKIN_PRESETS.has(requested)) {
+				acc.skin = requested;
+			} else {
+				return send(res, 400, { error: 'Unknown skin preset' });
+			}
+			acc.skinVer = (Number(acc.skinVer) || 0) + 1;
+			try { saveAccounts(); } catch (e) {}
+			return send(res, 200, {
+				ok: true,
+				skin: acc.skin,
+				ver: acc.skinVer,
+				hasCustom: hasCustomSkinFile(key)
+			});
+		}, MAX_SKIN_BODY);
 	}
 
 	if (route === '/chat' && req.method === 'GET') {
@@ -1302,7 +1486,7 @@ const server = http.createServer((req, res) => {
 				return hashPassword(pass, salt, (hash) => {
 					if (!hash) return send(res, 500, { error: 'could not make the account' });
 					if (bannedNames.has(user)) return send(res, 403, { error: 'This name is banned' });
-					const account = { user: user, salt: salt, hash: hash, madeAt: Date.now(), moderator: false, banned: false, friends: [], friendRequestsIn: [], friendRequestsOut: [] };
+					const account = { user: user, salt: salt, hash: hash, madeAt: Date.now(), moderator: false, banned: false, friends: [], friendRequestsIn: [], friendRequestsOut: [], skin: 'steve', skinVer: 0 };
 					accounts.set(user, account);
 					try { saveAccounts(); } catch (e) {
 						accounts.delete(user);

@@ -3,6 +3,7 @@
 
 #include "../Screen.h"
 #include "../components/Button.h"
+#include "../../model/HumanoidModel.h"
 #include "ScreenChooser.h"
 
 class ImageButton;
@@ -14,6 +15,9 @@ class OptionsScreen: public Screen
 	void init();
 
 	void generateOptionScreens();
+	void setupSkinButtons();
+	void syncSkinSelection();
+	void renderSkinPane(int xm, int ym, float a);
 
 public:
 	/** `returnTo` is where the close button goes. Reaching the options from
@@ -38,6 +42,18 @@ private:
 	OptionsPane* currentOptionPane;
 	int selectedCategory;
 	ScreenId returnTo;
+
+	// Skin tab UI (zero Start Menu clutter — lives cleanly inside Options -> Skin)
+	std::vector<Touch::TButton*> skinPresetButtons;
+	Touch::TButton* btnSkinCustom;
+	Touch::TButton* btnSkinUpload;
+	HumanoidModel skinPreviewModel;
+	float skinPreviewYaw;
+	bool draggingPreview;
+	int dragStartX;
+	float dragStartYaw;
+	int previewX, previewY, previewW, previewH;
+	int skinLastVer;
 };
 
 #endif /*NET_MINECRAFT_CLIENT_GUI_SCREENS__OptionsScreen_H__*/
