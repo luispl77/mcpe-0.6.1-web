@@ -142,6 +142,8 @@ public:
 	    answer comes back over the network whenever it comes back. */
 	virtual bool hasAccounts() { return false; }
 	virtual std::string accountName() { return ""; }
+	virtual bool accountIsAdmin() { return false; }
+	virtual bool accountIsModerator() { return false; }
 	virtual void logIn(const std::string& user, const std::string& password, bool createNew) {}
 	virtual int  logInStatus() { return 0; }
 	/// Why the last attempt failed, in words meant for the player.
@@ -167,6 +169,10 @@ public:
 	virtual void startListingPlayers() {}
 	virtual void stopListingPlayers() {}
 	virtual std::string playerRecords() { return ""; }
+	virtual void moderatePlayer(const std::string& action, const std::string& target) {}
+	virtual int moderationStatus() { return 0; }
+	virtual std::string moderationMessage() { return ""; }
+	virtual void clearModerationStatus() {}
 
 	virtual void startSocialSummary() {}
 	virtual void stopSocialSummary() {}
@@ -181,6 +187,7 @@ public:
 	virtual void sendLobbyChat(const std::string& text) {}
 	virtual int lobbyChatSendStatus() { return 0; }
 	virtual std::string lobbyChatSendError() { return ""; }
+	virtual std::string lobbyChatSendNotice() { return ""; }
 
 	virtual std::string getDateString(int s) { return ""; }
 	//virtual void createUserInputScreen(const char* types) {}

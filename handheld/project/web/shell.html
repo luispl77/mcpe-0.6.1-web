@@ -2238,6 +2238,7 @@
     var SETTINGS_PREFIX = 'mcpe.options.v1.';
 
     var me = '', tok = '';
+    var isAdminFlag = false, isModFlag = false;
     var mine = [];            // ids of worlds this account owns
     var minedAt = 0;
     var authStatus = NOTINITED, authError = '';
@@ -2301,7 +2302,7 @@
     };
 
     function forget() {
-      me = ''; tok = ''; mine = []; minedAt = 0; lastSyncedSettings = '';
+      me = ''; tok = ''; isAdminFlag = false; isModFlag = false; mine = []; minedAt = 0; lastSyncedSettings = '';
       if (settingsSyncTimer) { clearTimeout(settingsSyncTimer); settingsSyncTimer = null; }
       try { localStorage.removeItem(ACCOUNT_KEY); } catch (e) {}
       triggerOptionsReload();
@@ -2328,6 +2329,8 @@
       }).then(function (body) {
         if (!body) return;
         me = body.user || me;
+        isAdminFlag = !!body.admin;
+        isModFlag = !!body.moderator;
         mine = body.servers || [];
         if (typeof body.settings === 'string' && body.settings.length > 0) {
           applyServerSettings(me, body.settings);
@@ -2351,6 +2354,8 @@
     var playersList = [];
     var playersPoll = null;
     var playersLoaded = false;
+    var modActionStatus = 0; // 0=idle, 1=working, 2=ok, 3=error
+    var modActionMsg = '';
 
     function refreshPlayers() {
       if (!url) { playersList = []; playersLoaded = true; return; }
@@ -2380,9 +2385,38 @@
             ? window.mcpeLobby.routeForId(p.serverId) : 0;
           return (p.name || '') + '\t' + (p.online ? 1 : 0) + '\t' +
                  (p.serverName || '') + '\t' + (p.serverMode || '') + '\t' +
-                 (route >>> 0) + '\t' + (p.locked ? 1 : 0);
+                 (route >>> 0) + '\t' + (p.locked ? 1 : 0) + '\t' +
+                 (p.moderator ? 1 : 0) + '\t' + (p.banned ? 1 : 0);
         }).join('\n');
-      }
+      },
+      moderate: function (action, target) {
+        if (!url || !tok) { modActionStatus = 3; modActionMsg = 'Sign in first'; return; }
+        modActionStatus = 1;
+        modActionMsg = '';
+        fetch(url + '/moderation', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token: tok, action: String(action || ''), target: String(target || '') })
+        }).then(function (r) {
+          return r.json().catch(function () { return {}; }).then(function (body) { return { ok: r.ok, body: body }; });
+        }).then(function (out) {
+          if (!out.ok) {
+            modActionStatus = 3;
+            modActionMsg = out.body.error || 'Action failed';
+            return;
+          }
+          modActionStatus = 2;
+          modActionMsg = out.body.message || 'Done';
+          refreshPlayers();
+          refreshLobbyChat();
+        }).catch(function () {
+          modActionStatus = 3;
+          modActionMsg = 'Network error';
+        });
+      },
+      modStatus: function () { return modActionStatus; },
+      modMessage: function () { return modActionMsg; },
+      clearModStatus: function () { if (modActionStatus !== 1) modActionStatus = 0; }
     };
 
     // Social summary (Home screen badge) + Global Lobby Chat (Friends -> Chat tab).
@@ -2393,9 +2427,11 @@
     var summaryPoll = null;
     var chatMessages = [];
     var chatOnlineSet = {};
+    var chatModSet = {};
     var chatPoll = null;
     var chatSendStatus = 0; // 0=idle, 1=sending, 2=ok, 3=error
     var chatSendError = '';
+    var chatSendNotice = '';
 
     function saveSeenChat(id) {
       if (id > seenChatId) {
@@ -2433,6 +2469,13 @@
             for (var i = 0; i < d.onlineNames.length; i++) set[String(d.onlineNames[i]).toLowerCase()] = true;
           }
           chatOnlineSet = set;
+          var mset = {};
+          if (Array.isArray(d.moderators)) {
+            for (var j = 0; j < d.moderators.length; j++) {
+              mset[String(d.moderators[j]).toLowerCase()] = true;
+            }
+          }
+          chatModSet = mset;
         })
         .catch(function () {});
     }
@@ -2480,7 +2523,8 @@
           var t = String(m.text || '').replace(/[\t\r\n]/g, ' ');
           var sec = Math.floor((Number(m.ts) || 0) / 1000);
           var on = chatOnlineSet[u.toLowerCase()] ? 1 : 0;
-          return (m.id | 0) + '\t' + u + '\t' + sec + '\t' + on + '\t' + t;
+          var isMod = chatModSet[u.toLowerCase()] ? 1 : 0;
+          return (m.id | 0) + '\t' + u + '\t' + sec + '\t' + on + '\t' + t + '\t' + isMod;
         }).join('\n');
       },
       sendChat: function (text) {
@@ -2488,6 +2532,7 @@
         if (!tok) { chatSendStatus = 3; chatSendError = 'Sign in to chat'; return; }
         chatSendStatus = 1;
         chatSendError = '';
+        chatSendNotice = '';
         fetch(url + '/chat', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -2495,6 +2540,14 @@
         }).then(function (r) {
           return r.json().catch(function () { return {}; }).then(function (body) { return { ok: r.ok, body: body }; });
         }).then(function (out) {
+          if (out.ok && out.body.notice) {
+            chatSendStatus = 2;
+            chatSendError = '';
+            chatSendNotice = out.body.notice;
+            refreshPlayers();
+            refreshLobbyChat();
+            return;
+          }
           if (!out.ok || !out.body.message) {
             chatSendStatus = 3;
             chatSendError = out.body.error || 'Could not send';
@@ -2509,13 +2562,15 @@
           saveSeenChat(m.id | 0);
           chatSendStatus = 2;
           chatSendError = '';
+          chatSendNotice = '';
         }).catch(function () {
           chatSendStatus = 3;
           chatSendError = 'Network error';
         });
       },
       sendStatus: function () { return chatSendStatus; },
-      sendError: function () { return chatSendError; }
+      sendError: function () { return chatSendError; },
+      sendNotice: function () { return chatSendNotice; }
     };
 
     window.mcpeAccounts = {
@@ -2526,6 +2581,8 @@
       /** The signed-in name, or '' -- which is the whole of "am I signed in". */
       name: function () { return me; },
       token: function () { return tok; },
+      isAdmin: function () { return !!tok && (isAdminFlag || (me && me.toLowerCase() === 'luis')); },
+      isModerator: function () { return !!tok && isModFlag; },
 
       /** Sign in, or make the account first. One call because it is one
           screen with two buttons, and everything after the first request is
@@ -2549,6 +2606,8 @@
           }
           me = out.body.user || user;
           tok = out.body.token;
+          isAdminFlag = !!out.body.admin;
+          isModFlag = !!out.body.moderator;
           mine = [];
           keep();
           if (typeof out.body.settings === 'string' && out.body.settings.length > 0) {

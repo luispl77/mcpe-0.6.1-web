@@ -7,6 +7,8 @@
 #include "../world/level/LevelListener.h"
 #include <vector>
 #include <map>
+#include <set>
+#include <string>
 
 class Minecraft;
 class Level;
@@ -65,6 +67,10 @@ public:
 
 	Player* popPendingPlayer(const RakNet::RakNetGUID& source);
 	void displayGameMessage(const std::string& message);
+	void setModerationFile(const std::string& path);
+	void pollModerationFile(bool force = false);
+	bool isModeratorName(const std::string& name) const;
+	bool isBannedName(const std::string& name) const;
 private:
 
 	void redistributePacket(Packet* packet, const RakNet::RakNetGUID& fromPlayer);
@@ -73,6 +79,7 @@ private:
 	void saveChatHistory();
 	void appendChatHistory(const std::string& message);
 	void sendChatHistoryTo(const RakNet::RakNetGUID& target);
+	void kickBannedPlayers();
 
 	Player* getPlayer(const RakNet::RakNetGUID& source);
 private:
@@ -87,6 +94,11 @@ private:
 	std::vector<std::string> _chatHistory;
 	bool _chatHistoryLoaded;
 	bool _allowIncoming;
+	std::string _moderationFile;
+	long long _moderationMtime;
+	long long _moderationSize;
+	std::set<std::string> _moderators;
+	std::set<std::string> _bannedPlayers;
 };
 
 #endif

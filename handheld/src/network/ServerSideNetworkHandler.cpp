@@ -1,5 +1,6 @@
 
 #include "ServerSideNetworkHandler.h"
+#include <sys/stat.h>
 #include "../world/Facing.h"
 #include "../world/level/Level.h"
 #include "../world/entity/player/Player.h"
@@ -26,7 +27,9 @@ ServerSideNetworkHandler::ServerSideNetworkHandler(Minecraft* minecraft, IRakNet
 :	minecraft(minecraft),
 	raknetInstance(raknetInstance),
 	level(NULL),
-	_chatHistoryLoaded(false)
+	_chatHistoryLoaded(false),
+	_moderationMtime(-1),
+	_moderationSize(-1)
 {
 	allowIncomingConnections(false);
 	rakPeer = raknetInstance->getPeer();
@@ -237,6 +240,123 @@ static bool isOwnerNameServer(const std::string& name)
 	return c0 == 'l' && c1 == 'u' && c2 == 'i' && c3 == 's';
 }
 
+static std::string toLowerServer(const std::string& s)
+{
+	std::string out;
+	out.reserve(s.size());
+	for (unsigned int i = 0; i < s.size(); ++i)
+		out.push_back((char)tolower((unsigned char)s[i]));
+	return out;
+}
+
+static std::string trimServer(const std::string& s)
+{
+	size_t a = 0;
+	while (a < s.size() && (s[a] == ' ' || s[a] == '\t' || s[a] == '\r' || s[a] == '\n')) ++a;
+	size_t b = s.size();
+	while (b > a && (s[b - 1] == ' ' || s[b - 1] == '\t' || s[b - 1] == '\r' || s[b - 1] == '\n')) --b;
+	return s.substr(a, b - a);
+}
+
+static void parseCommaNamesServer(const std::string& csv, std::set<std::string>& out)
+{
+	out.clear();
+	size_t pos = 0;
+	while (pos < csv.size()) {
+		size_t comma = csv.find(',', pos);
+		std::string tok = (comma == std::string::npos) ? csv.substr(pos) : csv.substr(pos, comma - pos);
+		tok = toLowerServer(trimServer(tok));
+		if (!tok.empty() && !isOwnerNameServer(tok)) out.insert(tok);
+		if (comma == std::string::npos) break;
+		pos = comma + 1;
+	}
+}
+
+void ServerSideNetworkHandler::setModerationFile(const std::string& path)
+{
+	_moderationFile = path;
+	_moderationMtime = -1;
+	_moderationSize = -1;
+	pollModerationFile(true);
+}
+
+bool ServerSideNetworkHandler::isModeratorName(const std::string& name) const
+{
+	std::string low = toLowerServer(trimServer(name));
+	if (low.empty() || isOwnerNameServer(low)) return false;
+	if (_bannedPlayers.find(low) != _bannedPlayers.end()) return false;
+	return _moderators.find(low) != _moderators.end();
+}
+
+bool ServerSideNetworkHandler::isBannedName(const std::string& name) const
+{
+	std::string low = toLowerServer(trimServer(name));
+	if (low.empty() || isOwnerNameServer(low)) return false;
+	return _bannedPlayers.find(low) != _bannedPlayers.end();
+}
+
+void ServerSideNetworkHandler::kickBannedPlayers()
+{
+	if (!level || !rakPeer || _bannedPlayers.empty()) return;
+
+	for (int i = (int)_pendingPlayers.size() - 1; i >= 0; --i) {
+		Player* p = _pendingPlayers[i];
+		if (p && isBannedName(p->name)) {
+			RakNet::BitStream bs;
+			LoginStatusPacket(LoginStatus::Failed_Banned).write(&bs);
+			rakPeer->Send(&bs, HIGH_PRIORITY, RELIABLE_ORDERED, 0, p->owner, false);
+			rakPeer->CloseConnection(p->owner, true);
+			_pendingPlayers.erase(_pendingPlayers.begin() + i);
+			delete p;
+		}
+	}
+
+	std::vector<std::pair<RakNet::RakNetGUID, std::string> > toKick;
+	for (unsigned int i = 0; i < level->players.size(); ++i) {
+		Player* p = level->players[i];
+		if (p && p != minecraft->player && isBannedName(p->name)) {
+			toKick.push_back(std::make_pair(p->owner, p->name));
+		}
+	}
+	for (unsigned int i = 0; i < toKick.size(); ++i) {
+		RakNet::BitStream bs;
+		LoginStatusPacket(LoginStatus::Failed_Banned).write(&bs);
+		rakPeer->Send(&bs, HIGH_PRIORITY, RELIABLE_ORDERED, 0, toKick[i].first, false);
+		rakPeer->CloseConnection(toKick[i].first, true);
+		displayGameMessage("Banned " + toKick[i].second);
+	}
+}
+
+void ServerSideNetworkHandler::pollModerationFile(bool force)
+{
+	if (_moderationFile.empty()) return;
+	struct stat st;
+	if (stat(_moderationFile.c_str(), &st) != 0) return;
+	long long mtime = (long long)st.st_mtime;
+	long long sz = (long long)st.st_size;
+	if (!force && mtime == _moderationMtime && sz == _moderationSize) return;
+	_moderationMtime = mtime;
+	_moderationSize = sz;
+
+	FILE* f = fopen(_moderationFile.c_str(), "rb");
+	if (!f) return;
+	char lineBuf[4096];
+	std::set<std::string> nextMods;
+	std::set<std::string> nextBans;
+	while (fgets(lineBuf, sizeof(lineBuf), f)) {
+		std::string line = trimServer(lineBuf);
+		if (line.compare(0, 5, "mods=") == 0) {
+			parseCommaNamesServer(line.substr(5), nextMods);
+		} else if (line.compare(0, 5, "bans=") == 0) {
+			parseCommaNamesServer(line.substr(5), nextBans);
+		}
+	}
+	fclose(f);
+	_moderators.swap(nextMods);
+	_bannedPlayers.swap(nextBans);
+	kickBannedPlayers();
+}
+
 static bool equalsIgnoreCaseServer(const std::string& a, const std::string& b)
 {
 	if (a.size() != b.size()) return false;
@@ -254,9 +374,10 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, MessageP
 	if (!player) return;
 
 	const bool isOwner = isOwnerNameServer(player->name);
+	const bool isMod = !isOwner && isModeratorName(player->name);
 
 	double now = getTimeS();
-	if (!isOwner) {
+	if (!isOwner && !isMod) {
 		std::map<RakNet::RakNetGUID, double>::iterator it = _lastChatTime.find(source);
 		if (it != _lastChatTime.end() && (now - it->second) < 0.4)
 			return;
@@ -275,8 +396,8 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, MessageP
 
 	_lastChatTime[source] = now;
 
-	// Owner-only slash commands (luis)
-	if (isOwner && clean[0] == '/') {
+	// Owner (luis) and Moderator slash commands
+	if ((isOwner || isMod) && clean[0] == '/') {
 		std::string cmd = clean.substr(1);
 		std::string verb, rest;
 		size_t sp = cmd.find(' ');
@@ -288,24 +409,26 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, MessageP
 			while (!rest.empty() && rest[0] == ' ') rest.erase(0, 1);
 		}
 
-		// Helper: send private feedback line to owner
 		RakNet::BitStream replyBs;
 		if (equalsIgnoreCaseServer(verb, "help")) {
-			MessagePacket p("Commands: /day /night /tp <player|x y z> /kick <player> /say <msg>");
+			const char* helpText = isOwner
+				? "Commands: /mod /unmod /ban /unban /kick /tp /day /night /say"
+				: "Mod commands: /ban /unban /kick /tp <player|x y z> /say <msg>";
+			MessagePacket p(helpText);
 			p.write(&replyBs);
 			rakPeer->Send(&replyBs, HIGH_PRIORITY, RELIABLE_ORDERED, 0, source, false);
 			return;
 		}
-		if (equalsIgnoreCaseServer(verb, "day") ||
-		    (equalsIgnoreCaseServer(verb, "time") && equalsIgnoreCaseServer(rest, "day"))) {
+		if (isOwner && (equalsIgnoreCaseServer(verb, "day") ||
+		    (equalsIgnoreCaseServer(verb, "time") && equalsIgnoreCaseServer(rest, "day")))) {
 			level->setTime(0);
 			SetTimePacket tp(level->getTime());
 			raknetInstance->send(tp);
 			displayGameMessage("Time set to day");
 			return;
 		}
-		if (equalsIgnoreCaseServer(verb, "night") ||
-		    (equalsIgnoreCaseServer(verb, "time") && equalsIgnoreCaseServer(rest, "night"))) {
+		if (isOwner && (equalsIgnoreCaseServer(verb, "night") ||
+		    (equalsIgnoreCaseServer(verb, "time") && equalsIgnoreCaseServer(rest, "night")))) {
 			level->setTime(12500);
 			SetTimePacket tp(level->getTime());
 			raknetInstance->send(tp);
@@ -313,7 +436,7 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, MessageP
 			return;
 		}
 		if (equalsIgnoreCaseServer(verb, "say") && !rest.empty()) {
-			displayGameMessage("[Server] " + rest);
+			displayGameMessage((isOwner ? "[Server] " : "[Mod] ") + rest);
 			return;
 		}
 		if (equalsIgnoreCaseServer(verb, "tp") && !rest.empty()) {
@@ -360,16 +483,76 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, MessageP
 					break;
 				}
 			}
-			if (target) {
-				std::string kickedName = target->name;
-				RakNet::RakNetGUID tguid = target->owner;
-				rakPeer->CloseConnection(tguid, true);
-				displayGameMessage("Kicked " + kickedName);
-			} else {
+			if (!target) {
 				MessagePacket p(("Player not found: " + rest).c_str());
 				p.write(&replyBs);
 				rakPeer->Send(&replyBs, HIGH_PRIORITY, RELIABLE_ORDERED, 0, source, false);
+				return;
 			}
+			if (isOwnerNameServer(target->name) || (!isOwner && isModeratorName(target->name))) {
+				MessagePacket p("Cannot kick that player");
+				p.write(&replyBs);
+				rakPeer->Send(&replyBs, HIGH_PRIORITY, RELIABLE_ORDERED, 0, source, false);
+				return;
+			}
+			std::string kickedName = target->name;
+			RakNet::RakNetGUID tguid = target->owner;
+			rakPeer->CloseConnection(tguid, true);
+			displayGameMessage("Kicked " + kickedName);
+			return;
+		}
+		if ((equalsIgnoreCaseServer(verb, "mod") || equalsIgnoreCaseServer(verb, "unmod")) && !rest.empty()) {
+			if (!isOwner) {
+				MessagePacket p("Only luis can manage moderators");
+				p.write(&replyBs);
+				rakPeer->Send(&replyBs, HIGH_PRIORITY, RELIABLE_ORDERED, 0, source, false);
+				return;
+			}
+			std::string targetLow = toLowerServer(trimServer(rest));
+			if (targetLow.empty() || isOwnerNameServer(targetLow) || equalsIgnoreCaseServer(targetLow, player->name)) {
+				MessagePacket p("Invalid moderator target");
+				p.write(&replyBs);
+				rakPeer->Send(&replyBs, HIGH_PRIORITY, RELIABLE_ORDERED, 0, source, false);
+				return;
+			}
+			bool add = equalsIgnoreCaseServer(verb, "mod");
+			if (add) _moderators.insert(targetLow);
+			else     _moderators.erase(targetLow);
+			printf("\n[STAFF_CMD] %s %s %s\n", add ? "mod" : "unmod", toLowerServer(player->name).c_str(), targetLow.c_str());
+			fflush(stdout);
+			MessagePacket p(((add ? std::string("Made moderator: ") : std::string("Removed moderator: ")) + rest).c_str());
+			p.write(&replyBs);
+			rakPeer->Send(&replyBs, HIGH_PRIORITY, RELIABLE_ORDERED, 0, source, false);
+			return;
+		}
+		if (equalsIgnoreCaseServer(verb, "ban") && !rest.empty()) {
+			std::string targetLow = toLowerServer(trimServer(rest));
+			if (targetLow.empty() || isOwnerNameServer(targetLow) || equalsIgnoreCaseServer(targetLow, player->name) ||
+			    (!isOwner && isModeratorName(targetLow))) {
+				MessagePacket p("Cannot ban that player");
+				p.write(&replyBs);
+				rakPeer->Send(&replyBs, HIGH_PRIORITY, RELIABLE_ORDERED, 0, source, false);
+				return;
+			}
+			_bannedPlayers.insert(targetLow);
+			_moderators.erase(targetLow);
+			printf("\n[STAFF_CMD] ban %s %s\n", toLowerServer(player->name).c_str(), targetLow.c_str());
+			fflush(stdout);
+			kickBannedPlayers();
+			MessagePacket p(("Banned " + rest).c_str());
+			p.write(&replyBs);
+			rakPeer->Send(&replyBs, HIGH_PRIORITY, RELIABLE_ORDERED, 0, source, false);
+			return;
+		}
+		if (equalsIgnoreCaseServer(verb, "unban") && !rest.empty()) {
+			std::string targetLow = toLowerServer(trimServer(rest));
+			if (targetLow.empty()) return;
+			_bannedPlayers.erase(targetLow);
+			printf("\n[STAFF_CMD] unban %s %s\n", toLowerServer(player->name).c_str(), targetLow.c_str());
+			fflush(stdout);
+			MessagePacket p(("Unbanned " + rest).c_str());
+			p.write(&replyBs);
+			rakPeer->Send(&replyBs, HIGH_PRIORITY, RELIABLE_ORDERED, 0, source, false);
 			return;
 		}
 	}
@@ -431,15 +614,23 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, LoginPac
 	//
 	bool oldClient = packet->clientNetworkVersion < SharedConstants::NetworkProtocolLowestSupportedVersion;
 	bool oldServer = packet->clientNetworkLowestSupportedVersion > SharedConstants::NetworkProtocolVersion;
+	const std::string incomingName = packet->clientName.C_String();
 	if (oldClient || oldServer)
 		loginStatus = oldClient? LoginStatus::Failed_ClientOld : LoginStatus::Failed_ServerOld;
+	else if (isBannedName(incomingName))
+		loginStatus = LoginStatus::Failed_Banned;
 
 	RakNet::BitStream bitStream;
 	LoginStatusPacket(loginStatus).write(&bitStream);
 	rakPeer->Send(&bitStream, HIGH_PRIORITY, RELIABLE_ORDERED, 0, source, false);
 
-	if (LoginStatus::Success != loginStatus)
+	if (LoginStatus::Success != loginStatus) {
+		if (loginStatus == LoginStatus::Failed_Banned) {
+			LOGW("Rejected banned player: %s\n", incomingName.c_str());
+			rakPeer->CloseConnection(source, true);
+		}
 		return;
+	}
 
 	//
 	// Valid client version

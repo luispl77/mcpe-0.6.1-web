@@ -160,6 +160,12 @@ void ClientSideNetworkHandler::handle(const RakNet::RakNetGUID& source, LoginSta
 		minecraft->setScreen(new DisconnectionScreen("Could not connect: Outdated server!", false));
 #endif
 	}
+	if (packet->status == LoginStatus::Failed_Banned) {
+		LOGI("Disconnect! Player is banned!\n");
+#ifndef STANDALONE_SERVER
+		minecraft->handleUnexpectedDisconnect("You are banned from this server.", false);
+#endif
+	}
 }
 
 

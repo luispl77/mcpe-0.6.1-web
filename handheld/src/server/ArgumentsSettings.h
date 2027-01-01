@@ -17,6 +17,7 @@ public:
 	std::string getSeed();
 	bool getAllowCreativeHazards();
 	bool hasExplicitCreativeHazards();
+	std::string getModerationFile();
 private:
 	std::string cachePath;
 	std::string externalPath;
@@ -29,6 +30,7 @@ private:
 	std::string seed;
 	bool allowCreativeHazards;
 	bool creativeHazardsExplicit;
+	std::string moderationFile;
 };
 
 #endif

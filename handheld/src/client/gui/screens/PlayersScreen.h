@@ -17,6 +17,8 @@ struct PlayerDirectoryEntry
 	std::string serverMode;
 	unsigned int route;
 	bool locked;
+	bool moderator;
+	bool banned;
 };
 
 struct LobbyChatMessage
@@ -25,6 +27,7 @@ struct LobbyChatMessage
 	std::string user;
 	long long tsSec;
 	bool online;
+	bool moderator;
 	std::string text;
 };
 
@@ -101,12 +104,15 @@ private:
 	bool applyMentionChip(int index);
 	void renderChatPanel(int xm, int ym);
 	bool isIndexValid(int index);
+	void updatePlayerActionButtons();
 
 	Touch::TButton bBack;
 	Touch::TButton bTabPlayers;
 	Touch::TButton bTabChat;
 	Touch::TButton bAccount;
 	Touch::TButton bJoin;
+	Touch::TButton bMod;
+	Touch::TButton bBan;
 	Touch::TButton bSend;
 	Touch::TButton bMention;
 	Touch::TButton bSignInChat;
@@ -115,6 +121,12 @@ private:
 
 	bool _hasAccounts;
 	std::string _accountName;
+	bool _isOwner;
+	bool _isModerator;
+	int _lastModStatus;
+	std::string _modNotice;
+	bool _modNoticeIsError;
+	double _modNoticeUntil;
 	bool _joining;
 	int _onlineCount;
 	int _activeTab; // 0 = Players, 1 = Chat
@@ -131,6 +143,7 @@ private:
 
 	int _lastSendStatus;
 	std::string _chatError;
+	bool _chatErrorIsNotice;
 	double _chatErrorUntil;
 
 	std::vector<ChatMentions::MentionChip> _mentionChips;

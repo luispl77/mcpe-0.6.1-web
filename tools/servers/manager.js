@@ -90,6 +90,7 @@ const CREATE_PER_HOUR = Number(process.env.MCPE_CREATE_PER_HOUR || 6);
  */
 const ACCOUNTS_FILE = process.env.MCPE_ACCOUNTS_FILE || path.join(ROOT || '.', 'accounts.json');
 const CHAT_FILE     = process.env.MCPE_CHAT_FILE || path.join(ROOT || '.', 'chat.json');
+const MODERATION_FILE = process.env.MCPE_MODERATION_FILE || path.join(ROOT || '.', 'moderation.txt');
 const MAX_CHAT      = 100;
 const CHAT_PER_MIN  = 20;
 const CHAT_MIN_GAP_MS = 700;
@@ -134,6 +135,7 @@ let nextChatId = 0;
 
 /** user -> {user, salt, hash, madeAt}. `hash` is scrypt, never the password. */
 const accounts = new Map();
+const bannedNames = new Set();
 
 /** Signs tokens. Persisted, so a restart does not sign everybody out. */
 let tokenSecret = '';
@@ -148,17 +150,32 @@ function loadAccounts() {
 	}
 	tokenSecret = typeof blob.secret === 'string' && blob.secret.length >= 32
 		? blob.secret : crypto.randomBytes(32).toString('hex');
+	bannedNames.clear();
+	for (const b of (Array.isArray(blob.bannedNames) ? blob.bannedNames : [])) {
+		if (typeof b === 'string' && b.trim()) bannedNames.add(b.trim().toLowerCase());
+	}
 	for (const a of (Array.isArray(blob.accounts) ? blob.accounts : []))
-		if (typeof a.user === 'string' && typeof a.salt === 'string' && typeof a.hash === 'string')
+		if (typeof a.user === 'string' && typeof a.salt === 'string' && typeof a.hash === 'string') {
+			const isBanned = !!a.banned || bannedNames.has(a.user.toLowerCase());
+			if (isBanned) bannedNames.add(a.user.toLowerCase());
 			accounts.set(a.user, {
 				user: a.user, salt: a.salt, hash: a.hash, madeAt: Number(a.madeAt) || 0,
-				settings: typeof a.settings === 'string' ? a.settings.slice(0, 1500) : ''
+				settings: typeof a.settings === 'string' ? a.settings.slice(0, 1500) : '',
+				moderator: !isBanned && !!a.moderator,
+				banned: isBanned,
+				bannedBy: typeof a.bannedBy === 'string' ? a.bannedBy : '',
+				bannedAt: Number(a.bannedAt) || 0
 			});
+		}
 	if (accounts.size) console.log('loaded %d account(s)', accounts.size);
 }
 
 function saveAccounts() {
-	const blob = { secret: tokenSecret, accounts: Array.from(accounts.values()) };
+	const blob = {
+		secret: tokenSecret,
+		accounts: Array.from(accounts.values()),
+		bannedNames: Array.from(bannedNames).sort()
+	};
 	const tmp = ACCOUNTS_FILE + '.tmp';
 	// 0600 before anything is in it: this file is the only thing standing
 	// between a readable disk and everybody's worlds.
@@ -219,6 +236,132 @@ function onlineSummary() {
  * is a list where somebody joins the wrong one. */
 const isOwnerAccount = (user) => typeof user === 'string' && user.toLowerCase() === 'luis';
 
+function isModeratorAccount(user) {
+	if (typeof user !== 'string' || !user) return false;
+	const acc = accounts.get(user.toLowerCase());
+	return !!(acc && acc.moderator && !acc.banned);
+}
+
+function isBannedName(name) {
+	if (typeof name !== 'string' || !name) return false;
+	const key = name.trim().toLowerCase();
+	if (!key || isOwnerAccount(key)) return false;
+	if (bannedNames.has(key)) return true;
+	const acc = accounts.get(key);
+	return !!(acc && acc.banned);
+}
+
+function moderatorNamesList() {
+	const out = [];
+	for (const acc of accounts.values()) {
+		if (acc.moderator && !acc.banned && !isOwnerAccount(acc.user)) out.push(acc.user.toLowerCase());
+	}
+	out.sort();
+	return out;
+}
+
+function writeModerationFile() {
+	if (!MODERATION_FILE) return;
+	const mods = moderatorNamesList();
+	const bans = new Set();
+	for (const b of bannedNames) {
+		if (b && !isOwnerAccount(b)) bans.add(b.toLowerCase());
+	}
+	for (const acc of accounts.values()) {
+		if (acc.banned && !isOwnerAccount(acc.user)) bans.add(acc.user.toLowerCase());
+	}
+	const body = 'mods=' + mods.join(',') + '\n' +
+	             'bans=' + Array.from(bans).sort().join(',') + '\n';
+	try {
+		const tmp = MODERATION_FILE + '.tmp';
+		fs.writeFileSync(tmp, body, { mode: 0o644 });
+		fs.renameSync(tmp, MODERATION_FILE);
+	} catch (e) {
+		console.log('could not write moderation file: %s', e.message);
+	}
+}
+
+function cleanModTarget(value) {
+	if (typeof value !== 'string') return '';
+	return value.trim().replace(/[\x00-\x1f\x7f,\t\r\n]+/g, '').slice(0, 32);
+}
+
+function applyModeration(actorUser, action, rawTarget) {
+	const actorKey = typeof actorUser === 'string' ? actorUser.trim().toLowerCase() : '';
+	const actorIsOwner = isOwnerAccount(actorKey);
+	const actorIsMod = isModeratorAccount(actorKey);
+	if (!actorIsOwner && !actorIsMod) {
+		return { ok: false, status: 403, error: 'Only owner or moderators can do that' };
+	}
+	const op = String(action || '').trim().toLowerCase();
+	if (op !== 'mod' && op !== 'unmod' && op !== 'ban' && op !== 'unban') {
+		return { ok: false, status: 400, error: 'Unknown moderation action' };
+	}
+	const targetRaw = cleanModTarget(rawTarget);
+	const targetKey = targetRaw.toLowerCase();
+	if (!targetKey) {
+		return { ok: false, status: 400, error: 'Missing player name' };
+	}
+	if (targetKey === actorKey) {
+		return { ok: false, status: 400, error: 'You cannot do that to yourself' };
+	}
+	if (isOwnerAccount(targetKey)) {
+		return { ok: false, status: 403, error: 'Cannot moderate the owner' };
+	}
+
+	const targetAcc = accounts.get(targetKey) || null;
+	const displayName = targetAcc ? targetAcc.user : targetRaw;
+
+	if (op === 'mod' || op === 'unmod') {
+		if (!actorIsOwner) {
+			return { ok: false, status: 403, error: 'Only luis can manage moderators' };
+		}
+		if (!targetAcc) {
+			return { ok: false, status: 404, error: 'Account not found: ' + displayName };
+		}
+		if (op === 'mod' && targetAcc.banned) {
+			return { ok: false, status: 400, error: 'Unban ' + displayName + ' first' };
+		}
+		targetAcc.moderator = (op === 'mod');
+		try { saveAccounts(); } catch (e) { return { ok: false, status: 500, error: 'Could not save' }; }
+		writeModerationFile();
+		const msg = op === 'mod' ? ('Made ' + displayName + ' a moderator') : ('Removed moderator from ' + displayName);
+		console.log('moderation: %s by %s', msg, actorKey);
+		return { ok: true, status: 200, target: displayName, moderator: targetAcc.moderator, banned: !!targetAcc.banned, message: msg };
+	}
+
+	if (op === 'ban') {
+		if (targetAcc && targetAcc.moderator && !actorIsOwner) {
+			return { ok: false, status: 403, error: 'Moderators cannot ban another moderator' };
+		}
+		bannedNames.add(targetKey);
+		if (targetAcc) {
+			targetAcc.banned = true;
+			targetAcc.moderator = false;
+			targetAcc.bannedBy = actorKey;
+			targetAcc.bannedAt = Date.now();
+		}
+		try { saveAccounts(); } catch (e) { return { ok: false, status: 500, error: 'Could not save' }; }
+		writeModerationFile();
+		const msg = 'Banned ' + displayName;
+		console.log('moderation: %s by %s', msg, actorKey);
+		return { ok: true, status: 200, target: displayName, moderator: false, banned: true, message: msg };
+	}
+
+	// unban
+	bannedNames.delete(targetKey);
+	if (targetAcc) {
+		targetAcc.banned = false;
+		targetAcc.bannedBy = '';
+		targetAcc.bannedAt = 0;
+	}
+	try { saveAccounts(); } catch (e) { return { ok: false, status: 500, error: 'Could not save' }; }
+	writeModerationFile();
+	const msg = 'Unbanned ' + displayName;
+	console.log('moderation: %s by %s', msg, actorKey);
+	return { ok: true, status: 200, target: displayName, moderator: !!(targetAcc && targetAcc.moderator), banned: false, message: msg };
+}
+
 function cleanUser(value) {
 	if (typeof value !== 'string') return '';
 	const user = value.trim().toLowerCase();
@@ -244,8 +387,8 @@ function tokenFor(account) {
 		.update(body + '.' + account.hash).digest('hex');
 }
 
-/** The account this token names, or null. */
-function accountFor(token) {
+/** The account this token names (even if banned), or null. */
+function accountForRaw(token) {
 	if (typeof token !== 'string') return null;
 	const parts = token.split('.');
 	if (parts.length !== 3) return null;
@@ -263,6 +406,13 @@ function accountFor(token) {
 	if (!/^[0-9a-f]{64}$/.test(parts[2])) return null;
 	if (!crypto.timingSafeEqual(Buffer.from(parts[2], 'hex'), Buffer.from(want, 'hex'))) return null;
 
+	return account;
+}
+
+/** The active (non-banned) account this token names, or null. */
+function accountFor(token) {
+	const account = accountForRaw(token);
+	if (!account || isBannedName(account.user)) return null;
 	return account;
 }
 
@@ -398,6 +548,15 @@ function relay(stream, entry) {
 			held = held.slice(nl + 1);
 			if (!line) continue;
 
+			if (line.startsWith('[STAFF_CMD] ')) {
+				const parts = line.slice(12).trim().split(/\s+/);
+				if (parts.length >= 3) {
+					const out = applyModeration(parts[1], parts[0], parts.slice(2).join(' '));
+					if (!out.ok) console.log('%s: staff cmd rejected (%s): %s', entry.id, line, out.error);
+				}
+				continue;
+			}
+
 			const pidx = line.indexOf('[PLAYERS]');
 			if (pidx >= 0) {
 				const raw = line.slice(pidx + 9).trim();
@@ -474,7 +633,8 @@ function start(entry) {
 		'--levelname', entry.name,
 		'--gamemode', entry.mode === 'survival' ? 'survival' : 'creative'
 	].concat(entry.seed ? ['--seed', entry.seed] : [])
-	 .concat(entry.mode !== 'survival' && entry.creativeHazards === false ? ['--no-creative-hazards'] : []), { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
+	 .concat(entry.mode !== 'survival' && entry.creativeHazards === false ? ['--no-creative-hazards'] : [])
+	 .concat(MODERATION_FILE ? ['--moderation', MODERATION_FILE] : []), { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
 
 	relay(child.stdout, entry);
 	relay(child.stderr, entry);
@@ -615,43 +775,66 @@ const server = http.createServer((req, res) => {
 	}
 
 	if (route === '/players' && req.method === 'GET') {
-		const onlineByLower = new Map();
+		const seenByLower = new Map();
 		const list = [];
 		for (const s of running.values()) {
 			if (!s.child || !Array.isArray(s.activePlayers)) continue;
 			for (const pname of s.activePlayers) {
 				const key = pname.toLowerCase();
-				if (onlineByLower.has(key)) continue;
+				if (seenByLower.has(key)) continue;
 				const rec = {
 					name: pname,
 					online: true,
 					serverId: s.id,
 					serverName: s.name,
 					serverMode: s.mode || 'creative',
-					locked: !!s.passwordHash
+					locked: !!s.passwordHash,
+					moderator: isModeratorAccount(key),
+					banned: isBannedName(key)
 				};
-				onlineByLower.set(key, rec);
+				seenByLower.set(key, rec);
 				list.push(rec);
 			}
 		}
 		const onlineCount = list.length;
 		for (const acc of accounts.values()) {
 			const key = acc.user.toLowerCase();
-			if (onlineByLower.has(key)) continue;
-			list.push({
+			if (seenByLower.has(key)) continue;
+			const rec = {
 				name: acc.user,
 				online: false,
 				serverId: '',
 				serverName: '',
 				serverMode: '',
-				locked: false
-			});
+				locked: false,
+				moderator: isModeratorAccount(key),
+				banned: isBannedName(key)
+			};
+			seenByLower.set(key, rec);
+			list.push(rec);
+		}
+		for (const bname of bannedNames) {
+			const key = bname.toLowerCase();
+			if (seenByLower.has(key) || isOwnerAccount(key)) continue;
+			const rec = {
+				name: key,
+				online: false,
+				serverId: '',
+				serverName: '',
+				serverMode: '',
+				locked: false,
+				moderator: false,
+				banned: true
+			};
+			seenByLower.set(key, rec);
+			list.push(rec);
 		}
 		list.sort((a, b) => {
 			if (a.online !== b.online) return a.online ? -1 : 1;
-			const ao = isOwnerAccount(a.name) ? 1 : 0;
-			const bo = isOwnerAccount(b.name) ? 1 : 0;
-			if (ao !== bo) return bo - ao;
+			if (a.banned !== b.banned) return a.banned ? 1 : -1;
+			const ar = isOwnerAccount(a.name) ? 2 : (a.moderator ? 1 : 0);
+			const br = isOwnerAccount(b.name) ? 2 : (b.moderator ? 1 : 0);
+			if (ar !== br) return br - ar;
 			return a.name.toLowerCase().localeCompare(b.name.toLowerCase());
 		});
 		return send(res, 200, { players: list, onlineCount: onlineCount, totalCount: list.length, latestChatId: nextChatId });
@@ -684,7 +867,26 @@ const server = http.createServer((req, res) => {
 			messages: out,
 			latestId: nextChatId,
 			onlineCount: sum.onlineCount,
-			onlineNames: sum.onlineNames
+			onlineNames: sum.onlineNames,
+			moderators: moderatorNamesList()
+		});
+	}
+
+	if (route === '/moderation' && req.method === 'POST') {
+		return readBody(req, (body) => {
+			if (body === undefined) return send(res, 413, { error: 'body too large' });
+			if (!body) return send(res, 400, { error: 'bad json' });
+			const account = accountFor(body.token);
+			if (!account) return send(res, 401, { error: 'Sign in first' });
+			const out = applyModeration(account.user, body.action, body.target);
+			if (!out.ok) return send(res, out.status || 400, { error: out.error });
+			return send(res, 200, {
+				ok: true,
+				target: out.target,
+				moderator: out.moderator,
+				banned: out.banned,
+				message: out.message
+			});
 		});
 	}
 
@@ -692,12 +894,22 @@ const server = http.createServer((req, res) => {
 		return readBody(req, (body) => {
 			if (body === undefined) return send(res, 413, { error: 'message too large' });
 			if (!body) return send(res, 400, { error: 'bad json' });
-			const account = accountFor(body.token);
-			if (!account) return send(res, 401, { error: 'Sign in to chat' });
+			const rawAcc = accountForRaw(body.token);
+			if (!rawAcc) return send(res, 401, { error: 'Sign in to chat' });
+			if (isBannedName(rawAcc.user)) return send(res, 403, { error: 'This account is banned' });
+			const account = rawAcc;
 			const text = cleanChatText(body.text);
 			if (!text) return send(res, 400, { error: 'Message is empty' });
+			if (text.startsWith('/') && (isOwnerAccount(account.user) || isModeratorAccount(account.user))) {
+				const m = text.match(/^\/(mod|unmod|ban|unban)\s+(.+)$/i);
+				if (m) {
+					const out = applyModeration(account.user, m[1], m[2]);
+					if (!out.ok) return send(res, out.status || 400, { error: out.error });
+					return send(res, 200, { ok: true, notice: out.message, latestId: nextChatId });
+				}
+			}
 			const now = Date.now();
-			if (!isOwnerAccount(account.user)) {
+			if (!isOwnerAccount(account.user) && !isModeratorAccount(account.user)) {
 				const recent = (chatRates.get(account.user) || []).filter((t) => now - t < 60000);
 				if (recent.length && (now - recent[recent.length - 1]) < CHAT_MIN_GAP_MS)
 					return send(res, 429, { error: 'Slow down a bit' });
@@ -753,7 +965,8 @@ const server = http.createServer((req, res) => {
 				const salt = crypto.randomBytes(16).toString('hex');
 				return hashPassword(pass, salt, (hash) => {
 					if (!hash) return send(res, 500, { error: 'could not make the account' });
-					const account = { user: user, salt: salt, hash: hash, madeAt: Date.now() };
+					if (bannedNames.has(user)) return send(res, 403, { error: 'This name is banned' });
+					const account = { user: user, salt: salt, hash: hash, madeAt: Date.now(), moderator: false, banned: false };
 					accounts.set(user, account);
 					try { saveAccounts(); } catch (e) {
 						accounts.delete(user);
@@ -772,7 +985,9 @@ const server = http.createServer((req, res) => {
 				if (!hash || hash.length !== account.hash.length ||
 				    !crypto.timingSafeEqual(Buffer.from(hash, 'hex'), Buffer.from(account.hash, 'hex')))
 					return send(res, 403, { error: 'wrong name or password' });
-				return send(res, 200, { ok: true, user: account.user, token: tokenFor(account), settings: account.settings || '' });
+				if (isBannedName(account.user))
+					return send(res, 403, { error: 'This account is banned' });
+				return send(res, 200, { ok: true, user: account.user, token: tokenFor(account), admin: isOwnerAccount(account.user), moderator: isModeratorAccount(account.user), settings: account.settings || '' });
 			});
 		});
 	}
@@ -786,14 +1001,16 @@ const server = http.createServer((req, res) => {
 	if (route === '/whoami' && req.method === 'POST') {
 		return readBody(req, (body) => {
 			if (!body) return send(res, 400, { error: 'bad json' });
-			const account = accountFor(body.token);
+			const account = accountForRaw(body.token);
 			if (!account) return send(res, 403, { error: 'not signed in' });
+			if (isBannedName(account.user)) return send(res, 403, { error: 'This account is banned', banned: true });
 
 			const admin = isOwnerAccount(account.user);
+			const moderator = isModeratorAccount(account.user);
 			const mine = [];
 			for (const s of running.values())
 				if (s.ownerAccount === account.user || (admin && !s.id.startsWith('global-'))) mine.push(s.id);
-			return send(res, 200, { ok: true, user: account.user, admin: admin, servers: mine, max: WORLDS_PER_ACCOUNT, settings: account.settings || '' });
+			return send(res, 200, { ok: true, user: account.user, admin: admin, moderator: moderator, servers: mine, max: WORLDS_PER_ACCOUNT, settings: account.settings || '' });
 		});
 	}
 
@@ -1114,6 +1331,7 @@ function restore() {
 }
 
 loadAccounts();
+writeModerationFile();
 loadChat();
 restore();
 publish();

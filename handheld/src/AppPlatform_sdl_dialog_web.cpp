@@ -275,9 +275,27 @@ bool AppPlatform_sdl::hasAccounts()
 	return mcpe_account_enabled() != 0;
 }
 
+EM_JS(int, mcpe_account_is_admin, (), {
+	return (window.mcpeAccounts && window.mcpeAccounts.isAdmin()) ? 1 : 0;
+});
+
+EM_JS(int, mcpe_account_is_moderator, (), {
+	return (window.mcpeAccounts && window.mcpeAccounts.isModerator()) ? 1 : 0;
+});
+
 std::string AppPlatform_sdl::accountName()
 {
 	return takeString(mcpe_account_name());
+}
+
+bool AppPlatform_sdl::accountIsAdmin()
+{
+	return mcpe_account_is_admin() != 0;
+}
+
+bool AppPlatform_sdl::accountIsModerator()
+{
+	return mcpe_account_is_moderator() != 0;
 }
 
 void AppPlatform_sdl::logIn(const std::string& user, const std::string& password, bool createNew)
@@ -338,9 +356,49 @@ void AppPlatform_sdl::stopListingPlayers()
 	mcpe_players_listen(0);
 }
 
+EM_JS(void, mcpe_players_moderate, (const char* action, const char* target), {
+	if (window.mcpePlayers) window.mcpePlayers.moderate(UTF8ToString(action), UTF8ToString(target));
+});
+
+EM_JS(int, mcpe_players_mod_status, (), {
+	return window.mcpePlayers ? (window.mcpePlayers.modStatus() | 0) : 0;
+});
+
+EM_JS(char*, mcpe_players_mod_message, (), {
+	var text = window.mcpePlayers ? (window.mcpePlayers.modMessage() || '') : '';
+	var len = lengthBytesUTF8(text) + 1;
+	var buf = _malloc(len);
+	stringToUTF8(text, buf, len);
+	return buf;
+});
+
+EM_JS(void, mcpe_players_clear_mod_status, (), {
+	if (window.mcpePlayers) window.mcpePlayers.clearModStatus();
+});
+
 std::string AppPlatform_sdl::playerRecords()
 {
 	return takeString(mcpe_players_records());
+}
+
+void AppPlatform_sdl::moderatePlayer(const std::string& action, const std::string& target)
+{
+	mcpe_players_moderate(action.c_str(), target.c_str());
+}
+
+int AppPlatform_sdl::moderationStatus()
+{
+	return mcpe_players_mod_status();
+}
+
+std::string AppPlatform_sdl::moderationMessage()
+{
+	return takeString(mcpe_players_mod_message());
+}
+
+void AppPlatform_sdl::clearModerationStatus()
+{
+	mcpe_players_clear_mod_status();
 }
 
 EM_JS(void, mcpe_social_summary_listen, (int active), {
@@ -407,7 +465,16 @@ void AppPlatform_sdl::markLobbyChatSeen()  { mcpe_social_chat_mark_seen(); }
 std::string AppPlatform_sdl::lobbyChatRecords() { return takeString(mcpe_social_chat_records()); }
 void AppPlatform_sdl::sendLobbyChat(const std::string& text) { mcpe_social_chat_send(text.c_str()); }
 int AppPlatform_sdl::lobbyChatSendStatus() { return mcpe_social_chat_send_status(); }
+EM_JS(char*, mcpe_social_chat_send_notice, (), {
+	var text = window.mcpeSocial ? (window.mcpeSocial.sendNotice() || '') : '';
+	var len = lengthBytesUTF8(text) + 1;
+	var buf = _malloc(len);
+	stringToUTF8(text, buf, len);
+	return buf;
+});
+
 std::string AppPlatform_sdl::lobbyChatSendError() { return takeString(mcpe_social_chat_send_error()); }
+std::string AppPlatform_sdl::lobbyChatSendNotice() { return takeString(mcpe_social_chat_send_notice()); }
 
 /* ---------------------------------------------------------------------------
  * The soft keyboard

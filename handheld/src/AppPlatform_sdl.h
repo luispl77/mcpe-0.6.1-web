@@ -69,6 +69,8 @@ public:
 	/// Signing in to the server list. Nothing else on this target asks.
 	bool hasAccounts();
 	std::string accountName();
+	bool accountIsAdmin();
+	bool accountIsModerator();
 	void logIn(const std::string& user, const std::string& password, bool createNew);
 	int  logInStatus();
 	std::string logInError();
@@ -80,6 +82,10 @@ public:
 	void startListingPlayers();
 	void stopListingPlayers();
 	std::string playerRecords();
+	void moderatePlayer(const std::string& action, const std::string& target);
+	int moderationStatus();
+	std::string moderationMessage();
+	void clearModerationStatus();
 
 	void startSocialSummary();
 	void stopSocialSummary();
@@ -94,6 +100,7 @@ public:
 	void sendLobbyChat(const std::string& text);
 	int lobbyChatSendStatus();
 	std::string lobbyChatSendError();
+	std::string lobbyChatSendNotice();
 
 	BinaryBlob readAssetFile(const std::string& filename);
 	TextureData loadTexture(const std::string& filename_, bool textureFolder);

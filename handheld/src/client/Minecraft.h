@@ -128,7 +128,7 @@ public:
 
 	void leaveGame(bool renameLevel = false);
 	void forceLeaveGame();
-	void handleUnexpectedDisconnect(const std::string& reason);
+	void handleUnexpectedDisconnect(const std::string& reason, bool allowReconnect = true);
 	void cleanupMultiplayerForReconnect();
 	bool beginReconnectAttempt(const PingedCompatibleServer& server);
 	void openReconnectScreen(const std::string& reason, bool manualRetry);
@@ -283,6 +283,7 @@ private:
 	std::string _lastServerId;
 	bool _hasLastServer;
 	bool _disconnectPending;
+	bool _disconnectNoReconnect;
 	std::string _disconnectReason;
 	bool _reconnecting;
 };

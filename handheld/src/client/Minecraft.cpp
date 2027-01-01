@@ -211,6 +211,7 @@ Minecraft::Minecraft()
 	_lastServer(NULL),
 	_hasLastServer(false),
 	_disconnectPending(false),
+	_disconnectNoReconnect(false),
 	_reconnecting(false)
 {
 //#ifdef ANDROID
@@ -428,9 +429,12 @@ void Minecraft::leaveGame(bool renameLevel /*=false*/)
 #endif
 }
 
-void Minecraft::handleUnexpectedDisconnect(const std::string& reason)
+void Minecraft::handleUnexpectedDisconnect(const std::string& reason, bool allowReconnect)
 {
+	if (_disconnectPending && _disconnectNoReconnect && allowReconnect)
+		return;
 	_disconnectPending = true;
+	_disconnectNoReconnect = !allowReconnect;
 	_disconnectReason = reason;
 }
 
@@ -464,6 +468,7 @@ void Minecraft::cleanupMultiplayerForReconnect()
 void Minecraft::forceLeaveGame()
 {
 	_disconnectPending = false;
+	_disconnectNoReconnect = false;
 	_reconnecting = false;
 	cleanupMultiplayerForReconnect();
 #ifndef STANDALONE_SERVER
@@ -727,8 +732,14 @@ void Minecraft::tick(int nTick, int maxTick) {
 #ifndef STANDALONE_SERVER
 	if (_disconnectPending) {
 		_disconnectPending = false;
+		bool noReconnect = _disconnectNoReconnect;
+		_disconnectNoReconnect = false;
 		std::string reason = _disconnectReason;
-		if (_reconnecting) {
+		if (noReconnect) {
+			_reconnecting = false;
+			cleanupMultiplayerForReconnect();
+			setScreen(new DisconnectionScreen(reason, false));
+		} else if (_reconnecting) {
 			cleanupMultiplayerForReconnect();
 		} else {
 			cleanupMultiplayerForReconnect();

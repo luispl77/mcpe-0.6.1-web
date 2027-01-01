@@ -14,6 +14,7 @@
 #include "world/entity/player/Player.h"
 #include "world/level/chunk/ChunkSource.h"
 #include "server/ArgumentsSettings.h"
+#include "network/ServerSideNetworkHandler.h"
 #include "platform/time.h"
 #include "SharedConstants.h"
 #include "util/StringUtils.h"
@@ -104,6 +105,14 @@ int main(int numArguments, char* pszArgs[]) {
 		((MAIN_CLASS*)g_app)->level->adventureSettings.allowCreativeHazards = allowHazards;
 	}
 	((MAIN_CLASS*)g_app)->hostMultiplayer(aSettings.getPort());
+	std::string modFilePath = aSettings.getModerationFile();
+	if (modFilePath.empty()) {
+		std::string ext = aSettings.getExternalPath();
+		while (ext.size() > 1 && ext[ext.size() - 1] == '/') ext.erase(ext.size() - 1);
+		modFilePath = ext + "/../moderation.txt";
+	}
+	ServerSideNetworkHandler* serverNet = (ServerSideNetworkHandler*)((MAIN_CLASS*)g_app)->netCallback;
+	if (serverNet) serverNet->setModerationFile(modFilePath);
 
 	std::cout << "Level has been generated in " << getTimeS() - startTime << std::endl;
 	((MAIN_CLASS*)g_app)->level->saveLevelData();
@@ -112,6 +121,7 @@ int main(int numArguments, char* pszArgs[]) {
 	std::string lastPlayersLine;
 	float lastPlayersCheck = getTimeS();
 	float lastAutoSave = getTimeS();
+	float lastModCheck = getTimeS();
 	while(!app->wantToQuit()) {
 		app->update();
 		float nowS = getTimeS();
@@ -142,6 +152,11 @@ int main(int numArguments, char* pszArgs[]) {
 				lastPlayersLine = cur;
 				printf("\n[PLAYERS] %s\n", cur.c_str());
 			}
+		}
+		if (nowS - lastModCheck >= 1.0f) {
+			lastModCheck = nowS;
+			ServerSideNetworkHandler* snet = (ServerSideNetworkHandler*)((MAIN_CLASS*)g_app)->netCallback;
+			if (snet) snet->pollModerationFile(false);
 		}
 		// Periodic durability flush every 60s (entities, level.dat, player saves, dirty chunks)
 		if (nowS - lastAutoSave >= 60.0f) {

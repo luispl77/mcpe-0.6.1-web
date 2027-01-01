@@ -27,6 +27,8 @@ static const int ID_TAB_CHAT    = 5;
 static const int ID_CHAT_SEND    = 6;
 static const int ID_SIGNIN_CHAT  = 7;
 static const int ID_CHAT_MENTION = 8;
+static const int ID_MOD_TOGGLE   = 9;
+static const int ID_BAN_TOGGLE   = 10;
 static const int KEY_TAB_CODE    = 9;
 
 #if defined(__EMSCRIPTEN__)
@@ -75,6 +77,7 @@ void PlayersList::renderItem(int i, int x, int y, int h, Tesselator& t) {
 	(void)t;
 	const PlayerDirectoryEntry& p = entries[i];
 	const bool isOwner = ChatMentions::isOwnerName(p.name);
+	const bool isMod = !isOwner && p.moderator && !p.banned;
 	const bool isSel = (startSelected == i && Multitouch::getFirstActivePointerIdEx() >= 0) ||
 	                   selectedItem == i;
 
@@ -82,20 +85,26 @@ void PlayersList::renderItem(int i, int x, int y, int h, Tesselator& t) {
 		fill((int)x0, y, (int)x1, y + h, 0x809E684F);
 	}
 
-	const bool isSelf = !selfName.empty() && p.name == selfName;
+	const bool isSelf = !selfName.empty() && ChatMentions::equalsIgnoreCase(p.name, selfName);
 	const int xx = (int)x0 + 24;
 
-	unsigned int nameColor = isOwner ? 0xffffe040 : (p.online ? (isSelf ? 0xff80ff80 : 0xffffffff) : 0xffa0a0a0);
-	unsigned int subColor  = p.online ? 0xffcccc90 : 0xff707070;
+	unsigned int nameColor = p.banned ? 0xffff6666
+	                       : (isOwner ? 0xffffe040
+	                       : (isMod ? 0xff55ddff
+	                       : (p.online ? (isSelf ? 0xff80ff80 : 0xffffffff) : 0xffa0a0a0)));
+	unsigned int subColor  = p.online ? 0xffcccc90 : (isMod ? 0xff55aacc : 0xff707070);
 
-	int nameY = p.online ? (y + 6) : (y + 12);
-	if (isOwner && isSelf) {
-		drawString(minecraft->font, p.name, xx, nameY, nameColor);
-		int sx = xx + minecraft->font->width(p.name);
-		drawString(minecraft->font, " (you)", sx, nameY, 0xffaaaaaa);
-	} else {
-		std::string title = isSelf ? (p.name + " (you)") : p.name;
-		drawString(minecraft->font, title, xx, nameY, nameColor);
+	const bool hasSub = p.online || isMod;
+	int nameY = hasSub ? (y + 6) : (y + 12);
+	int curX = xx;
+	drawString(minecraft->font, p.name, curX, nameY, nameColor);
+	curX += minecraft->font->width(p.name);
+	if (isMod && p.online) {
+		drawString(minecraft->font, " [Mod]", curX, nameY, 0xff44bbdd);
+		curX += minecraft->font->width(" [Mod]");
+	}
+	if (isSelf) {
+		drawString(minecraft->font, " (you)", curX, nameY, 0xffaaaaaa);
 	}
 
 	if (p.online) {
@@ -104,13 +113,22 @@ void PlayersList::renderItem(int i, int x, int y, int h, Tesselator& t) {
 		if (!modeLabel.empty()) subtitle += " (" + modeLabel + ")";
 		if (p.locked) subtitle += " - Password";
 		drawString(minecraft->font, subtitle, xx, y + 18, subColor);
+	} else if (isMod) {
+		drawString(minecraft->font, "Moderator", xx, y + 18, subColor);
+	}
+
+	if (p.banned) {
+		std::string badge = "Banned";
+		int bw = minecraft->font->width(badge);
+		drawString(minecraft->font, badge, (int)x1 - 24 - bw, nameY, 0xffff5555);
+	} else if (p.online) {
 		std::string badge = "Online";
 		int bw = minecraft->font->width(badge);
 		drawString(minecraft->font, badge, (int)x1 - 24 - bw, y + 6, 0xff55ff55);
 	} else {
 		std::string badge = "Offline";
 		int bw = minecraft->font->width(badge);
-		drawString(minecraft->font, badge, (int)x1 - 24 - bw, y + 12, 0xff707070);
+		drawString(minecraft->font, badge, (int)x1 - 24 - bw, nameY, 0xff707070);
 	}
 }
 
@@ -120,12 +138,19 @@ PlayersScreen::PlayersScreen()
 	bTabChat(ID_TAB_CHAT, "Chat"),
 	bAccount(ID_ACCOUNT, "Sign in"),
 	bJoin(ID_JOIN, "Join World"),
+	bMod(ID_MOD_TOGGLE, "Make Mod"),
+	bBan(ID_BAN_TOGGLE, "Ban"),
 	bSend(ID_CHAT_SEND, "Send"),
 	bMention(ID_CHAT_MENTION, "@"),
 	bSignInChat(ID_SIGNIN_CHAT, "Sign in to chat"),
 	tChatInput(20, ""),
 	playersList(NULL),
 	_hasAccounts(false),
+	_isOwner(false),
+	_isModerator(false),
+	_lastModStatus(0),
+	_modNoticeIsError(false),
+	_modNoticeUntil(0.0),
 	_joining(false),
 	_onlineCount(0),
 	_activeTab(0),
@@ -136,6 +161,7 @@ PlayersScreen::PlayersScreen()
 	_chatDragLastY(0),
 	_chatLastFrameTime(0.0),
 	_lastSendStatus(0),
+	_chatErrorIsNotice(false),
 	_chatErrorUntil(0.0),
 	_mentionStripY(0),
 	_mentionStripH(0),
@@ -143,6 +169,10 @@ PlayersScreen::PlayersScreen()
 	_chatLoadedOnce(false)
 {
 	bJoin.active = false;
+	bMod.active = false;
+	bMod.visible = false;
+	bBan.active = false;
+	bBan.visible = false;
 	tChatInput.placeholder = "Message everyone...";
 	tChatInput.maxLength = 160;
 }
@@ -164,6 +194,8 @@ void PlayersScreen::init()
 	buttons.push_back(&bTabPlayers);
 	buttons.push_back(&bTabChat);
 	buttons.push_back(&bJoin);
+	buttons.push_back(&bMod);
+	buttons.push_back(&bBan);
 	buttons.push_back(&bSend);
 	buttons.push_back(&bMention);
 	buttons.push_back(&bSignInChat);
@@ -171,6 +203,8 @@ void PlayersScreen::init()
 	_hasAccounts = minecraft->platform()->hasAccounts();
 	if (_hasAccounts) {
 		_accountName = minecraft->platform()->accountName();
+		_isOwner = minecraft->platform()->accountIsAdmin() || ChatMentions::isOwnerName(_accountName);
+		_isModerator = !_isOwner && minecraft->platform()->accountIsModerator();
 		if (!_accountName.empty())
 			bAccount.msg = _accountName;
 		int w = minecraft->font->width(bAccount.msg) + 12;
@@ -210,15 +244,22 @@ void PlayersScreen::setTab(int tab)
 	if (_activeTab == 0) {
 		tChatInput.loseFocus(minecraft);
 		bJoin.visible = true;
+		bMod.visible = _isOwner;
+		bBan.visible = (_isOwner || _isModerator);
 		bSend.visible = false;
 		bSend.active = false;
 		bMention.visible = false;
 		bMention.active = false;
 		bSignInChat.visible = false;
 		bSignInChat.active = false;
+		updatePlayerActionButtons();
 	} else {
 		bJoin.visible = false;
 		bJoin.active = false;
+		bMod.visible = false;
+		bMod.active = false;
+		bBan.visible = false;
+		bBan.active = false;
 		bool signedIn = !_accountName.empty();
 		bSend.visible = signedIn;
 		bSend.active = signedIn;
@@ -273,10 +314,28 @@ void PlayersScreen::setupPositions()
 	bTabChat.height = topH;
 
 	// Players tab bottom bar
-	bJoin.width = width;
-	bJoin.height = 26;
-	bJoin.x = 0;
-	bJoin.y = height - 26;
+	const int pBarY = height - 26;
+	const int pBarH = 26;
+	if (_isOwner) {
+		int gap = 2;
+		int joinW = (width - gap * 2) * 34 / 100;
+		int modW  = (width - gap * 2) * 36 / 100;
+		int banW  = width - joinW - modW - gap * 2;
+		bJoin.x = 0;                 bJoin.y = pBarY; bJoin.width = joinW; bJoin.height = pBarH;
+		bMod.x  = joinW + gap;       bMod.y  = pBarY; bMod.width  = modW;  bMod.height  = pBarH;
+		bBan.x  = bMod.x + modW + gap; bBan.y = pBarY; bBan.width = banW;  bBan.height  = pBarH;
+	} else if (_isModerator) {
+		int gap = 2;
+		int joinW = (width - gap) * 60 / 100;
+		int banW  = width - joinW - gap;
+		bJoin.x = 0;           bJoin.y = pBarY; bJoin.width = joinW; bJoin.height = pBarH;
+		bBan.x  = joinW + gap; bBan.y  = pBarY; bBan.width  = banW;  bBan.height  = pBarH;
+		bMod.x  = 0;           bMod.y  = pBarY; bMod.width  = 0;     bMod.height  = pBarH;
+	} else {
+		bJoin.width = width; bJoin.height = pBarH; bJoin.x = 0; bJoin.y = pBarY;
+		bMod.width  = 0;     bMod.height  = pBarH; bMod.x  = 0; bMod.y  = pBarY;
+		bBan.width  = 0;     bBan.height  = pBarH; bBan.x  = 0; bBan.y  = pBarY;
+	}
 
 	// Chat tab bottom bar: [ @ ] [ tChatInput ] [ Send ]
 	const int barH = compact ? 17 : 19;
@@ -383,7 +442,22 @@ void PlayersScreen::refreshPlayers()
 		e.serverName = line.substr(t2 + 1, t3 - t2 - 1);
 		e.serverMode = line.substr(t3 + 1, t4 - t3 - 1);
 		e.route      = (unsigned int)strtoul(line.substr(t4 + 1, t5 - t4 - 1).c_str(), NULL, 10);
-		e.locked     = line.substr(t5 + 1) == "1";
+		std::string::size_type t6 = line.find('\t', t5 + 1);
+		if (t6 == std::string::npos) {
+			e.locked    = line.substr(t5 + 1) == "1";
+			e.moderator = false;
+			e.banned    = false;
+		} else {
+			e.locked = line.substr(t5 + 1, t6 - t5 - 1) == "1";
+			std::string::size_type t7 = line.find('\t', t6 + 1);
+			if (t7 == std::string::npos) {
+				e.moderator = line.substr(t6 + 1) == "1";
+				e.banned    = false;
+			} else {
+				e.moderator = line.substr(t6 + 1, t7 - t6 - 1) == "1";
+				e.banned    = line.substr(t7 + 1) == "1";
+			}
+		}
 		if (e.online) online++;
 		parsed.push_back(e);
 	}
@@ -405,14 +479,42 @@ void PlayersScreen::refreshPlayers()
 		}
 	}
 
-	if (_activeTab == 0) {
-		bool canJoin = false;
-		if (isIndexValid(playersList->selectedItem)) {
-			const PlayerDirectoryEntry& sel = playersList->entries[playersList->selectedItem];
-			canJoin = sel.online && sel.route != 0;
+	updatePlayerActionButtons();
+}
+
+void PlayersScreen::updatePlayerActionButtons()
+{
+	if (_activeTab != 0) return;
+	bJoin.visible = true;
+	bMod.visible = _isOwner;
+	bBan.visible = (_isOwner || _isModerator);
+
+	bool canJoin = false;
+	bool canMod = false;
+	bool canBan = false;
+	bMod.msg = "Make Mod";
+	bBan.msg = "Ban";
+
+	if (playersList && isIndexValid(playersList->selectedItem)) {
+		const PlayerDirectoryEntry& sel = playersList->entries[playersList->selectedItem];
+		canJoin = sel.online && sel.route != 0 && !sel.banned;
+		const bool selIsOwner = ChatMentions::isOwnerName(sel.name);
+		const bool selIsSelf = !_accountName.empty() && ChatMentions::equalsIgnoreCase(sel.name, _accountName);
+		if (_isOwner && !selIsOwner && !selIsSelf) {
+			bMod.msg = sel.moderator ? "Remove Mod" : "Make Mod";
+			canMod = !sel.banned;
+			bBan.msg = sel.banned ? "Unban" : "Ban";
+			canBan = true;
+		} else if (_isModerator && !selIsOwner && !selIsSelf && !sel.moderator) {
+			bBan.msg = sel.banned ? "Unban" : "Ban";
+			canBan = true;
 		}
-		bJoin.active = canJoin;
 	}
+
+	bool busy = minecraft && minecraft->platform()->moderationStatus() == 1;
+	bJoin.active = canJoin;
+	bMod.active  = _isOwner && canMod && !busy;
+	bBan.active  = (_isOwner || _isModerator) && canBan && !busy;
 }
 
 void PlayersScreen::refreshChat()
@@ -425,9 +527,17 @@ void PlayersScreen::refreshChat()
 		if (status == 3) {
 			_chatError = minecraft->platform()->lobbyChatSendError();
 			if (_chatError.empty()) _chatError = "Could not send";
+			_chatErrorIsNotice = false;
 			_chatErrorUntil = getTimeS() + 3.5;
 		} else if (status == 2) {
-			_chatError.clear();
+			std::string notice = minecraft->platform()->lobbyChatSendNotice();
+			if (!notice.empty()) {
+				_chatError = notice;
+				_chatErrorIsNotice = true;
+				_chatErrorUntil = getTimeS() + 3.5;
+			} else {
+				_chatError.clear();
+			}
 		}
 	}
 
@@ -460,7 +570,14 @@ void PlayersScreen::refreshChat()
 		m.user   = line.substr(t1 + 1, t2 - t1 - 1);
 		m.tsSec  = strtoll(line.substr(t2 + 1, t3 - t2 - 1).c_str(), NULL, 10);
 		m.online = line.substr(t3 + 1, t4 - t3 - 1) == "1";
-		m.text   = line.substr(t4 + 1);
+		std::string::size_type t5 = line.find('\t', t4 + 1);
+		if (t5 == std::string::npos) {
+			m.text      = line.substr(t4 + 1);
+			m.moderator = false;
+		} else {
+			m.text      = line.substr(t4 + 1, t5 - t4 - 1);
+			m.moderator = line.substr(t5 + 1) == "1";
+		}
 		parsed.push_back(m);
 	}
 
@@ -507,7 +624,7 @@ void PlayersScreen::rebuildChatLines()
 
 		bool isSelf = (!_accountName.empty() && ChatMentions::equalsIgnoreCase(m.user, _accountName));
 		bool mentionsSelf = (!_accountName.empty() && ChatMentions::containsMentionOf(m.text, _accountName));
-		unsigned int uColor = isOwner ? 0xffffe040 : (isSelf ? 0xff80ff80 : (m.online ? 0xfff0f0f0 : 0xffaaaaaa));
+		unsigned int uColor = isOwner ? 0xffffe040 : (m.moderator ? 0xff55ddff : (isSelf ? 0xff80ff80 : (m.online ? 0xfff0f0f0 : 0xffaaaaaa)));
 
 		std::string rest = m.text;
 		bool first = true;
@@ -655,12 +772,28 @@ void PlayersScreen::tick()
 {
 	if (_hasAccounts) {
 		std::string now = minecraft->platform()->accountName();
-		if (now != _accountName) {
+		bool nowOwner = minecraft->platform()->accountIsAdmin() || ChatMentions::isOwnerName(now);
+		bool nowMod = !nowOwner && minecraft->platform()->accountIsModerator();
+		if (now != _accountName || nowOwner != _isOwner || nowMod != _isModerator) {
 			_accountName = now;
+			_isOwner = nowOwner;
+			_isModerator = nowMod;
 			bAccount.msg = _accountName.empty() ? "Sign in" : _accountName;
 			if (playersList) playersList->selfName = _accountName;
 			setTab(_activeTab);
 			setupPositions();
+		}
+	}
+
+	int mStatus = minecraft->platform()->moderationStatus();
+	if (mStatus != _lastModStatus) {
+		_lastModStatus = mStatus;
+		if (mStatus == 2 || mStatus == 3) {
+			_modNotice = minecraft->platform()->moderationMessage();
+			_modNoticeIsError = (mStatus == 3);
+			_modNoticeUntil = getTimeS() + 3.5;
+			minecraft->platform()->clearModerationStatus();
+			_lastModStatus = 0;
 		}
 	}
 
@@ -800,6 +933,23 @@ void PlayersScreen::buttonClicked(Button* button)
 #if defined(__EMSCRIPTEN__)
 		mcpe_notify_keyboard_sync();
 #endif
+		return;
+	}
+
+	if (button->id == ID_MOD_TOGGLE && _activeTab == 0 && _isOwner && playersList && isIndexValid(playersList->selectedItem)) {
+		const PlayerDirectoryEntry& sel = playersList->entries[playersList->selectedItem];
+		if (!ChatMentions::isOwnerName(sel.name) && !sel.banned) {
+			minecraft->platform()->moderatePlayer(sel.moderator ? "unmod" : "mod", sel.name);
+			updatePlayerActionButtons();
+		}
+		return;
+	}
+	if (button->id == ID_BAN_TOGGLE && _activeTab == 0 && (_isOwner || _isModerator) && playersList && isIndexValid(playersList->selectedItem)) {
+		const PlayerDirectoryEntry& sel = playersList->entries[playersList->selectedItem];
+		if (!ChatMentions::isOwnerName(sel.name) && (_isOwner || !sel.moderator)) {
+			minecraft->platform()->moderatePlayer(sel.banned ? "unban" : "ban", sel.name);
+			updatePlayerActionButtons();
+		}
 		return;
 	}
 
@@ -947,8 +1097,8 @@ void PlayersScreen::renderChatPanel(int xm, int ym)
 		int ew = font->width(_chatError) + 10;
 		int ex = (width - ew) / 2;
 		int ey = py1 - 13;
-		fill(ex, ey, ex + ew, ey + 11, 0xd0401010);
-		drawCenteredString(font, _chatError, width / 2, ey + 2, 0xffff7777);
+		fill(ex, ey, ex + ew, ey + 11, _chatErrorIsNotice ? 0xd0103820 : 0xd0401010);
+		drawCenteredString(font, _chatError, width / 2, ey + 2, _chatErrorIsNotice ? 0xff77ff99 : 0xffff7777);
 	}
 
 	// Native @mention picker strip right above the chat bar
@@ -985,6 +1135,14 @@ void PlayersScreen::render(int xm, int ym, float a)
 	const Touch::TButton& activeBtn = (_activeTab == 0) ? bTabPlayers : bTabChat;
 	fill(activeBtn.x + 2, activeBtn.y + activeBtn.height - 2,
 	     activeBtn.x + activeBtn.width - 2, activeBtn.y + activeBtn.height, 0xffffd84d);
+
+	if (_activeTab == 0 && !_modNotice.empty() && getTimeS() < _modNoticeUntil) {
+		int nw = font->width(_modNotice) + 12;
+		int nx = (width - nw) / 2;
+		int ny = height - 41;
+		fill(nx, ny, nx + nw, ny + 12, _modNoticeIsError ? 0xe0451010 : 0xe0123a22);
+		drawCenteredString(font, _modNotice, width / 2, ny + 2, _modNoticeIsError ? 0xffff8080 : 0xff80ff99);
+	}
 
 	if (_activeTab == 0 && playersList && playersList->entries.empty()) {
 		drawCenteredString(font, "No players yet", width / 2, height / 2 - 4, 0xffa0a0a0);
