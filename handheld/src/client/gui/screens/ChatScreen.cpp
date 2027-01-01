@@ -3,6 +3,9 @@
 #include "../Font.h"
 #include "../../Minecraft.h"
 #include "../../player/LocalPlayer.h"
+#include "../../sound/SoundEngine.h"
+#include "../../../world/level/Level.h"
+#include "../../../world/entity/player/Player.h"
 #include "../../User.h"
 #include "../../../AppPlatform.h"
 #include "../../../platform/time.h"
@@ -11,14 +14,23 @@
 #include "../../../network/RakNetInstance.h"
 #include "../../../network/packet/MessagePacket.h"
 
-static const int ID_CHAT_SEND  = 1;
-static const int ID_CHAT_CLOSE = 2;
+static const int ID_CHAT_SEND    = 1;
+static const int ID_CHAT_CLOSE   = 2;
+static const int ID_CHAT_MENTION = 3;
+static const int KEY_TAB_CODE    = 9;
+
+#if defined(__EMSCRIPTEN__)
+extern "C" void mcpe_notify_keyboard_sync();
+#endif
 
 ChatScreen::ChatScreen()
 :	tInput(10, ""),
+	bMention(ID_CHAT_MENTION, "@"),
 	bSend(ID_CHAT_SEND, "Send"),
 	bClose(ID_CHAT_CLOSE, "X"),
-	_openedAt(0.0)
+	_openedAt(0.0),
+	_mentionStripY(0),
+	_mentionStripH(0)
 {
 	tInput.placeholder = "Type a message...";
 	tInput.maxLength = 100;
@@ -31,6 +43,7 @@ ChatScreen::~ChatScreen()
 void ChatScreen::init()
 {
 	_openedAt = getTimeS();
+	buttons.push_back(&bMention);
 	buttons.push_back(&bSend);
 	buttons.push_back(&bClose);
 	textBoxes.push_back(&tInput);
@@ -61,11 +74,103 @@ void ChatScreen::setupPositions()
 	bSend.x = bClose.x - gap - sendW;
 	bSend.y = y;
 
-	tInput.x = 4;
+	const int mentionW = touch ? 22 : 18;
+	bMention.width = mentionW;
+	bMention.height = barH;
+	bMention.x = 4;
+	bMention.y = y;
+
+	tInput.x = bMention.x + bMention.width + gap;
 	tInput.y = y;
-	tInput.w = bSend.x - gap - 4;
+	tInput.w = bSend.x - gap - tInput.x;
 	if (tInput.w < 60) tInput.w = 60;
 	tInput.h = barH;
+}
+
+int ChatScreen::fieldHitAt(int x, int y)
+{
+	if (tInput.isInside(x, y)) return 1;
+	if (x >= bMention.x && y >= bMention.y &&
+	    x < bMention.x + bMention.width && y < bMention.y + bMention.height) {
+		return 1;
+	}
+	if (!_mentionChips.empty() && y >= _mentionStripY && y < _mentionStripY + _mentionStripH &&
+	    x >= 4 && x < width - 4) {
+		return 2;
+	}
+	return Screen::fieldHitAt(x, y);
+}
+
+void ChatScreen::updateMentionChips()
+{
+	_mentionChips.clear();
+	_mentionStripY = 0;
+	_mentionStripH = 0;
+	if (!minecraft || !minecraft->font) return;
+
+	std::string::size_type atPos = 0;
+	std::string prefix;
+	if (!ChatMentions::findActiveMention(tInput.text, atPos, prefix))
+		return;
+
+	std::string selfName = (minecraft->player && !minecraft->player->name.empty())
+		? minecraft->player->name
+		: (minecraft->user ? minecraft->user->name : std::string());
+
+	std::vector<std::string> onlinePool;
+	std::vector<std::string> emptyPool;
+	if (minecraft->level) {
+		for (unsigned int i = 0; i < minecraft->level->players.size(); ++i) {
+			Player* p = minecraft->level->players[i];
+			if (!p || p->removed || p->name.empty()) continue;
+			onlinePool.push_back(p->name);
+		}
+	}
+	if (!selfName.empty()) onlinePool.push_back(selfName);
+
+	std::vector<ChatMentions::MentionChip> raw;
+	ChatMentions::buildSuggestions(prefix, onlinePool, emptyPool, selfName, raw, 8);
+	if (raw.empty()) return;
+
+	const int stripH = 15;
+	const int stripY = tInput.y - stripH - 3;
+	_mentionStripY = stripY;
+	_mentionStripH = stripH;
+
+	int cx = 6;
+	const int maxX = width - 6;
+	for (unsigned int i = 0; i < raw.size(); ++i) {
+		std::string lbl = "@" + raw[i].name;
+		int cw = minecraft->font->width(lbl) + 8;
+		if (cx + cw > maxX && !_mentionChips.empty()) break;
+		if (cx + cw > maxX) cw = maxX - cx;
+		if (cw < 16) break;
+		ChatMentions::MentionChip chip = raw[i];
+		chip.x = cx;
+		chip.y = stripY + 1;
+		chip.w = cw;
+		chip.h = stripH - 2;
+		_mentionChips.push_back(chip);
+		cx += cw + 3;
+	}
+}
+
+bool ChatScreen::applyMentionChip(int index)
+{
+	if (index < 0 || index >= (int)_mentionChips.size()) return false;
+	std::string::size_type atPos = 0;
+	std::string prefix;
+	if (!ChatMentions::findActiveMention(tInput.text, atPos, prefix)) return false;
+
+	ChatMentions::applyMention(tInput.text, atPos, _mentionChips[index].name, tInput.maxLength);
+	tInput.setFocus(minecraft);
+	_mentionChips.clear();
+#if defined(__EMSCRIPTEN__)
+	mcpe_notify_keyboard_sync();
+#endif
+	if (minecraft && minecraft->soundEngine)
+		minecraft->soundEngine->playUI("random.click", 1, 1);
+	return true;
 }
 
 void ChatScreen::closeChat()
@@ -106,11 +211,37 @@ void ChatScreen::buttonClicked(Button* button)
 		submitMessage();
 	} else if (button->id == ID_CHAT_CLOSE) {
 		closeChat();
+	} else if (button->id == ID_CHAT_MENTION) {
+		tInput.setFocus(minecraft);
+		std::string::size_type atPos = 0;
+		std::string prefix;
+		if (!ChatMentions::findActiveMention(tInput.text, atPos, prefix)) {
+			if (!tInput.text.empty() && tInput.text[tInput.text.size() - 1] != ' ') {
+				if (tInput.text.size() + 2 <= tInput.maxLength)
+					tInput.text += " @";
+			} else if (tInput.text.size() + 1 <= tInput.maxLength) {
+				tInput.text += "@";
+			}
+		}
+		updateMentionChips();
+#if defined(__EMSCRIPTEN__)
+		mcpe_notify_keyboard_sync();
+#endif
 	}
 }
 
 void ChatScreen::mouseClicked(int x, int y, int buttonNum)
 {
+	if (buttonNum == MouseAction::ACTION_LEFT) {
+		updateMentionChips();
+		for (unsigned int i = 0; i < _mentionChips.size(); ++i) {
+			const ChatMentions::MentionChip& c = _mentionChips[i];
+			if (x >= c.x && y >= c.y && x < c.x + c.w && y < c.y + c.h) {
+				applyMentionChip((int)i);
+				return;
+			}
+		}
+	}
 	const int stripH = (minecraft && minecraft->useTouchscreen()) ? 30 : 26;
 	if (buttonNum == MouseAction::ACTION_LEFT && y < height - stripH) {
 		closeChat();
@@ -124,6 +255,13 @@ void ChatScreen::keyPressed(int eventKey)
 	if (eventKey == Keyboard::KEY_RETURN) {
 		submitMessage();
 		return;
+	}
+	if (eventKey == KEY_TAB_CODE) {
+		updateMentionChips();
+		if (!_mentionChips.empty()) {
+			applyMentionChip(0);
+			return;
+		}
 	}
 	if (eventKey == Keyboard::KEY_ESCAPE) {
 		closeChat();
@@ -151,4 +289,19 @@ void ChatScreen::render(int xm, int ym, float a)
 	const int stripH = (minecraft && minecraft->useTouchscreen()) ? 30 : 26;
 	fill(0, height - stripH, width, height, 0x90000000);
 	Screen::render(xm, ym, a);
+
+	updateMentionChips();
+	if (!_mentionChips.empty()) {
+		fill(3, _mentionStripY - 1, width - 3, _mentionStripY + _mentionStripH + 1, 0xff7a7a7a);
+		fill(4, _mentionStripY, width - 4, _mentionStripY + _mentionStripH, 0xe8161616);
+		for (unsigned int i = 0; i < _mentionChips.size(); ++i) {
+			const ChatMentions::MentionChip& c = _mentionChips[i];
+			bool hovered = (xm >= c.x && ym >= c.y && xm < c.x + c.w && ym < c.y + c.h);
+			unsigned int border = (i == 0 || hovered) ? 0xffffd84d : 0xff5a5a5a;
+			unsigned int bg = hovered ? 0xff464646 : (i == 0 ? 0xff323228 : 0xff262626);
+			fill(c.x - 1, c.y, c.x + c.w + 1, c.y + c.h, border);
+			fill(c.x, c.y + 1, c.x + c.w, c.y + c.h - 1, bg);
+			drawString(font, "@" + c.name, c.x + 4, c.y + 3, 0xffffd860);
+		}
+	}
 }

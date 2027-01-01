@@ -32,6 +32,9 @@
 #include "player/LocalPlayer.h"
 #ifndef STANDALONE_SERVER
 #include "particle/ParticleEngine.h"
+#if defined(__EMSCRIPTEN__)
+extern "C" void mcpe_notify_screen_changed();
+#endif
 #include "gui/Screen.h"
 #include "gui/Font.h"
 #include "gui/screens/RenameMPLevelScreen.h"
@@ -1370,6 +1373,9 @@ void Minecraft::setScreen( Screen* screen )
 	} else {
 		grabMouse();
 	}
+#if defined(__EMSCRIPTEN__)
+	mcpe_notify_screen_changed();
+#endif
 #endif
 }
 

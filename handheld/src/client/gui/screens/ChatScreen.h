@@ -2,6 +2,8 @@
 #define NET_MINECRAFT_CLIENT_GUI_SCREENS__ChatScreen_H__
 
 #include "../Screen.h"
+#include "../ChatMentions.h"
+#include <vector>
 #include "../components/Button.h"
 #include "../components/TextBox.h"
 
@@ -20,6 +22,7 @@ public:
 	virtual bool isInGameScreen() { return false; }
 	virtual bool isChatScreen() { return true; }
 	virtual bool renderGameBehind() { return true; }
+	virtual int fieldHitAt(int x, int y);
 
 protected:
 	virtual void buttonClicked(Button* button);
@@ -30,11 +33,17 @@ protected:
 private:
 	void submitMessage();
 	void closeChat();
+	void updateMentionChips();
+	bool applyMentionChip(int index);
 
 	TextBox tInput;
+	Touch::TButton bMention;
 	Touch::TButton bSend;
 	Touch::TButton bClose;
 	double _openedAt;
+	std::vector<ChatMentions::MentionChip> _mentionChips;
+	int _mentionStripY;
+	int _mentionStripH;
 };
 
 #endif /*NET_MINECRAFT_CLIENT_GUI_SCREENS__ChatScreen_H__*/

@@ -2,6 +2,7 @@
 #define NET_MINECRAFT_CLIENT_GUI_SCREENS__PlayersScreen_H__
 
 #include "../Screen.h"
+#include "../ChatMentions.h"
 #include "../components/Button.h"
 #include "../components/TextBox.h"
 #include "../components/RolledSelectionListV.h"
@@ -30,6 +31,7 @@ struct LobbyChatMessage
 struct ChatWrappedLine
 {
 	bool isFirst;
+	bool mentionsSelf;
 	std::string user;
 	unsigned int userColor;
 	std::string body;
@@ -82,6 +84,9 @@ public:
 	virtual void keyPressed(int eventKey);
 	virtual bool handleBackEvent(bool isDown);
 	virtual bool isInGameScreen();
+	virtual bool isChatScreen() { return _activeTab == 1; }
+	virtual bool isCompactKeyboardScreen() { return _activeTab == 1; }
+	virtual int fieldHitAt(int x, int y);
 
 private:
 	void setTab(int tab);
@@ -89,6 +94,8 @@ private:
 	void refreshChat();
 	void rebuildChatLines();
 	void submitChat();
+	void updateMentionChips();
+	bool applyMentionChip(int index);
 	void renderChatPanel(int xm, int ym);
 	bool isIndexValid(int index);
 
@@ -98,6 +105,7 @@ private:
 	Touch::TButton bAccount;
 	Touch::TButton bJoin;
 	Touch::TButton bSend;
+	Touch::TButton bMention;
 	Touch::TButton bSignInChat;
 	TextBox tChatInput;
 	PlayersList* playersList;
@@ -121,6 +129,12 @@ private:
 	int _lastSendStatus;
 	std::string _chatError;
 	double _chatErrorUntil;
+
+	std::vector<ChatMentions::MentionChip> _mentionChips;
+	int _mentionStripY;
+	int _mentionStripH;
+	int _lastMentionAlertId;
+	bool _chatLoadedOnce;
 };
 
 #endif /*NET_MINECRAFT_CLIENT_GUI_SCREENS__PlayersScreen_H__*/

@@ -282,6 +282,19 @@ function rateLimited(table, source, perHour) {
  * slashes, nothing that could climb out of ROOT however the name was written.
  * The two are separate so that a name can be anything printable without the
  * filesystem having an opinion about it. */
+function parseMcpeSeed(raw) {
+	const s = String(raw == null ? '' : raw).trim().slice(0, 64);
+	if (!s) return '';
+	if (/^-?\d+$/.test(s)) return s.slice(0, 19);
+	// Authentic MCPE 0.6.1 Util::hashCode (32-bit signed Java String.hashCode),
+	// so iconic word seeds like "nyan" (3396408) work identically to 2013 PE.
+	let hash = 0;
+	for (let i = 0; i < s.length; i++) {
+		hash = (((hash << 5) - hash) + s.charCodeAt(i)) | 0;
+	}
+	return String(hash);
+}
+
 function cleanName(value) {
 	if (typeof value !== 'string') return '';
 	return value.replace(/[\x00-\x1f\x7f]/g, '').trim().slice(0, 20);
@@ -821,10 +834,10 @@ const server = http.createServer((req, res) => {
 				 * written into level.dat at generation, so changing it here
 				 * later would just be a lie the board told about the world. */
 				mode: body.mode === 'survival' ? 'survival' : 'creative',
-				/* Digits only, and capped: it goes on a command line as an
-				 * argument, and a seed is a number however it was typed. Empty
-				 * means the server picks one. */
-				seed: String(body.seed || '').replace(/[^0-9-]/g, '').slice(0, 19),
+				/* Numeric seeds stay as numbers (including "0"); text seeds like
+				 * "nyan" are hashed with MCPE 0.6.1 Util::hashCode into a safe
+				 * integer string. Empty means the server picks one. */
+				seed: parseMcpeSeed(body.seed),
 				salt: salt,
 				passwordHash: password ? crypto.createHash('sha256').update(salt + password).digest('hex') : '',
 				ownerHash: owner ? crypto.createHash('sha256').update(owner).digest('hex') : '',
@@ -1036,7 +1049,7 @@ function restore() {
 			world: cleanName(entry.world) || 'dedicated',
 			port: port,
 			mode: entry.mode === 'survival' ? 'survival' : 'creative',
-			seed: String(entry.seed || '').replace(/[^0-9-]/g, '').slice(0, 19),
+			seed: parseMcpeSeed(entry.seed),
 			salt: typeof entry.salt === 'string' ? entry.salt : '',
 			passwordHash: typeof entry.passwordHash === 'string' ? entry.passwordHash : '',
 			ownerHash: typeof entry.ownerHash === 'string' ? entry.ownerHash : '',

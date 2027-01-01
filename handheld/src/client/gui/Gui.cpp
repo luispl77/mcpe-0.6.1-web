@@ -1,5 +1,7 @@
 #include "Gui.h"
 #include "Font.h"
+#include "ChatMentions.h"
+#include "../sound/SoundEngine.h"
 #include "screens/IngameBlockSelectionScreen.h"
 #include "Screen.h"
 #include "../Minecraft.h"
@@ -236,7 +238,19 @@ void Gui::addMessage(const std::string& _string) {
 	if (!minecraft->font)
 		return;
 
+	static bool s_inWrap = false;
+	if (!s_inWrap && minecraft->player && minecraft->soundEngine && !minecraft->player->name.empty()) {
+		const std::string& selfName = minecraft->player->name;
+		std::string selfPrefix = "<" + selfName + "> ";
+		bool fromSelf = (_string.size() >= selfPrefix.size() &&
+		                 ChatMentions::equalsIgnoreCase(_string.substr(0, selfPrefix.size()), selfPrefix));
+		if (!fromSelf && ChatMentions::containsMentionOf(_string, selfName)) {
+			minecraft->soundEngine->playUI("random.pop", 0.75f, 1.25f);
+		}
+	}
+
 	std::string string = _string;
+	s_inWrap = true;
 	while (minecraft->font->width(string) > MAX_MESSAGE_WIDTH) {
 		unsigned int i = 1;
 		while (i < string.length() && minecraft->font->width(string.substr(0, i + 1)) <= MAX_MESSAGE_WIDTH) {
@@ -245,6 +259,7 @@ void Gui::addMessage(const std::string& _string) {
 		addMessage(string.substr(0, i));
 		string = string.substr(i);
 	}
+	s_inWrap = false;
 	GuiMessage message;
 	message.message = string;
 	message.ticks = 0;
@@ -707,10 +722,14 @@ void Gui::renderChatMessages( const int screenHeight, unsigned int max, bool isC
 				const float y = (float)(baseY - i * 9);
 				if (y < 6) break;
 				std::string msg = guiMessages.at(i).message;
-				this->fill(x - 2, y - 1, x + boxW, y + 8, (alpha / 2) << 24);
+				std::string selfName = (minecraft->player && !minecraft->player->name.empty())
+					? minecraft->player->name : std::string();
+				bool pingMe = ChatMentions::containsMentionOf(msg, selfName);
+				int bg = pingMe ? (((alpha / 2) << 24) | 0x3b2b00) : ((alpha / 2) << 24);
+				this->fill(x - 2, y - 1, x + boxW, y + 8, bg);
 				glEnable(GL_BLEND);
 
-				font->drawShadow(msg, x, y, 0xffffff + (alpha << 24));
+				ChatMentions::drawWithMentions(font, msg, (int)x, (int)y, 0xffffff, selfName, alpha, true);
 			}
 		}
 	}

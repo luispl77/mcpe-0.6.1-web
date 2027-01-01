@@ -479,6 +479,7 @@
       Module._mcpe_resize(w, h);
       canvas.style.width = w + 'px';
       canvas.style.height = h + 'px';
+      if (window.mcpeUpdateExitBtn) window.mcpeUpdateExitBtn();
     }
     window.fitCanvas = fitCanvas;
 
@@ -626,16 +627,33 @@
       playBtn.textContent = '▶  Play fullscreen';
     };
 
+    function updateExitBtn() {
+      if (!launch.classList.contains('hidden')) {
+        exitBtn.classList.add('hidden');
+        return;
+      }
+      if (window.mcpeKeyboard && window.mcpeKeyboard.isOpen && window.mcpeKeyboard.isOpen()) {
+        exitBtn.classList.add('hidden');
+        return;
+      }
+      if (window.mcpeReady && window.Module && Module._mcpe_top_left_busy && Module._mcpe_top_left_busy()) {
+        exitBtn.classList.add('hidden');
+        return;
+      }
+      exitBtn.classList.remove('hidden');
+    }
+    window.mcpeUpdateExitBtn = updateExitBtn;
+
     function show() {
       launch.classList.remove('hidden');
-      exitBtn.classList.add('hidden');
+      updateExitBtn();
       updateRotateHint();
     }
 
     function hide() {
       launch.classList.add('hidden');
-      exitBtn.classList.remove('hidden');
       window.fitCanvas();
+      updateExitBtn();
     }
 
     playBtn.addEventListener('click', function () {
@@ -1095,12 +1113,13 @@
       return (window.mcpeReady && window.Module && Module[name]) ? Module[name] : null;
     }
 
-    /* Sentinel-prefixed mirror buffer: always keeps a leading space (' ') plus
-     * the active game field/sign-line text so Android Gboard ALWAYS has a real
-     * character to delete on Backspace (even on an empty line or after focus
-     * returns), and so word suggestions, autocorrect, swipe-delete, accents,
-     * line caps, and line switching stay 100% in sync with WASM. */
-    var SENTINEL = ' ';
+    /* Zero-Width Space (U+200B) sentinel mirror buffer:
+     * Keeps a non-ASCII invisible sentinel so Android Gboard ALWAYS has a real
+     * character to delete on Backspace (even on empty sign lines), NEVER treats
+     * it as a space/word boundary, and NEVER leaks it into sanitizeAscii() even
+     * if Android Chrome places the caret at index 0. Crucially, we NEVER rewrite
+     * input.value during normal typing so Gboard's InputConnection stays intact. */
+    var SENTINEL = '\u200B';
     var lastSent = '';
     var hasSentinel = true;
     var isComposing = false;
@@ -1131,9 +1150,11 @@
       return fn ? (fn() | 0) : 0;
     }
 
-    function updateEnterHint() {
+    function updateInputHints() {
       var mode = getInputMode();
       input.setAttribute('enterkeyhint', mode === 2 ? 'next' : (mode === 3 ? 'done' : 'send'));
+      // Form fields (seeds, usernames, passwords) should not auto-capitalize.
+      input.setAttribute('autocapitalize', (mode === 1 || mode === 2) ? 'sentences' : 'off');
     }
 
     function sanitizeAscii(s) {
@@ -1153,7 +1174,8 @@
       if (maxLen > 0 && clean.length > maxLen) clean = clean.slice(0, maxLen);
       lastSent = clean;
       hasSentinel = true;
-      input.value = SENTINEL + clean;
+      var desired = SENTINEL + clean;
+      if (input.value !== desired) input.value = desired;
       setCaretEnd();
     }
 
@@ -1161,11 +1183,14 @@
       var feed = wasm('_mcpe_feed_text');
       var now = input.value;
 
-      // Sentinel was deleted (Backspace on empty line/field, or whole-buffer delete).
-      if (hasSentinel && now.length === 0) {
+      // Whole buffer cleared (either sentinel deleted on empty line, or last char deleted).
+      if (now.length === 0) {
         if (feed) {
-          var delCount = lastSent.length > 0 ? lastSent.length : 1;
-          for (var d = 0; d < delCount; d++) feed(8);
+          if (lastSent.length > 0) {
+            for (var d = 0; d < lastSent.length; d++) feed(8);
+          } else if (hasSentinel) {
+            feed(8);
+          }
         }
         lastSent = '';
         if (!isComposing) {
@@ -1178,17 +1203,8 @@
         return;
       }
 
-      var rawBody;
-      var nowHasSentinel;
-      if (hasSentinel && now.charAt(0) === SENTINEL) {
-        rawBody = now.slice(1);
-        nowHasSentinel = true;
-      } else {
-        rawBody = now;
-        nowHasSentinel = false;
-      }
-
-      var clean = sanitizeAscii(rawBody);
+      var nowHasSentinel = (now.indexOf(SENTINEL) >= 0);
+      var clean = sanitizeAscii(now.replace(/\u200B/g, ''));
       var maxLen = getMaxLen();
       var clamped = (maxLen > 0 && clean.length > maxLen) ? clean.slice(0, maxLen) : clean;
 
@@ -1206,16 +1222,11 @@
         lastSent = clamped;
       }
 
-      if (!isComposing) {
-        var desired = SENTINEL + clamped;
-        if (desired.length > 65 && maxLen === 0) {
-          desired = SENTINEL + clamped.slice(-16);
-          lastSent = clamped.slice(-16);
-        }
-        if (input.value !== desired) {
-          input.value = desired;
-          setCaretEnd();
-        }
+      // Only touch input.value when strictly required (past maxLen cap when not composing).
+      // Never rewrite during ordinary typing so Android Gboard's InputConnection never desyncs.
+      if (!isComposing && maxLen > 0 && clean.length > maxLen) {
+        input.value = SENTINEL + clamped;
+        setCaretEnd();
         hasSentinel = true;
       } else {
         hasSentinel = nowHasSentinel;
@@ -1281,21 +1292,25 @@
       },
       show: function (fromGame) {
         if (!window.mcpeTouch) return;
-        updateEnterHint();
+        updateInputHints();
         if (document.activeElement !== input) {
           isComposing = false;
           resetBufferTo(getGameText());
           try { input.focus({ preventScroll: true }); }
           catch (err) { input.focus(); }
           setCaretEnd();
+          setTimeout(function () {
+            if (document.activeElement === input && !isComposing) setCaretEnd();
+          }, 0);
         } else if (fromGame && !isComposing) {
           var serverText = getGameText();
           if (serverText !== lastSent) resetBufferTo(serverText);
         }
+        if (window.mcpeUpdateExitBtn) window.mcpeUpdateExitBtn();
       },
       sync: function () {
         if (!window.mcpeTouch) return;
-        updateEnterHint();
+        updateInputHints();
         if (document.activeElement !== input || isComposing) return;
         var serverText = getGameText();
         if (serverText !== lastSent) resetBufferTo(serverText);
@@ -1306,26 +1321,29 @@
           input.blur();
           if (canvas) canvas.focus();
         }
+        if (window.mcpeUpdateExitBtn) window.mcpeUpdateExitBtn();
       }
     };
 
     /* Gesture handling on touch:
-     *   at === 1 : tapped a TextBox -> focus keyboard inside user gesture
-     *   at === 2 : tapped a Button (e.g. Send/X) while a TextBox is focused ->
-     *              keep keyboard open until the game processes the button click
-     *              (otherwise dismissing it on pointerdown shifts the canvas
-     *              out from under the finger before pointerup lands!)
+     *   at === 1 : tapped a TextBox (or @ button) -> focus field & keyboard inside user gesture
+     *   at === 2 : tapped a Button/mention chip while a TextBox is focused ->
+     *              keep keyboard open until the game processes the tap
      *   at === 0 : tapped outside -> hide keyboard */
     if (window.mcpeTouch && canvas) {
       canvas.addEventListener('pointerdown', function (e) {
         var at = wasm('_mcpe_field_at');
         if (!at) return;
         var rect = canvas.getBoundingClientRect();
-        var hit = at((e.clientX - rect.left) | 0, (e.clientY - rect.top) | 0);
+        var cx = (e.clientX - rect.left) | 0;
+        var cy = (e.clientY - rect.top) | 0;
+        var hit = at(cx, cy);
         // Never preventDefault() on pointerdown: W3C Pointer Events cancels
         // compatibility mousedown/mouseup when pointerdown is canceled, which
         // would starve Emscripten SDL2. Focus retention is done on mousedown below.
         if (hit === 1) {
+          var focusAt = wasm('_mcpe_focus_field_at');
+          if (focusAt) focusAt(cx, cy);
           window.mcpeKeyboard.show();
         } else if (hit === 0) {
           window.mcpeKeyboard.hide();

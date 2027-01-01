@@ -66,6 +66,7 @@ public:
 	bool buttonAt(int x, int y);
 	bool hasFocusedTextBox();
 	virtual int fieldHitAt(int x, int y);
+	bool focusFieldAt(int x, int y);
 	virtual int getMobileInputMode();
 	virtual int getMobileInputMaxLength();
 	virtual std::string getMobileInputText();

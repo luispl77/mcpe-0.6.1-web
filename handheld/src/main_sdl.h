@@ -157,6 +157,24 @@ extern "C" EMSCRIPTEN_KEEPALIVE int mcpe_field_at(int cssX, int cssY)
 	return g_state.app->screen->fieldHitAt(x, y);
 }
 
+extern "C" EMSCRIPTEN_KEEPALIVE int mcpe_focus_field_at(int cssX, int cssY)
+{
+	if (!g_state.app || !g_state.app->screen)
+		return 0;
+
+	int x = (int)(cssX * g_state.mouseScaleX);
+	int y = (int)(cssY * g_state.mouseScaleY);
+	g_state.app->screen->toGUICoordinate(x, y);
+	return g_state.app->screen->focusFieldAt(x, y) ? 1 : 0;
+}
+
+extern "C" EMSCRIPTEN_KEEPALIVE int mcpe_top_left_busy()
+{
+	// Hide the floating #exit circle on every menu screen (StartMenu has Discord
+	// at top-left, sub-menus have Back at top-left); keep it only in-game.
+	return (g_state.app && g_state.app->screen != NULL) ? 1 : 0;
+}
+
 extern "C" EMSCRIPTEN_KEEPALIVE int mcpe_input_mode()
 {
 	if (!g_state.app || !g_state.app->screen)

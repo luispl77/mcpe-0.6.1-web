@@ -435,9 +435,18 @@ EM_JS(void, mcpe_keyboard_sync_js, (), {
 	if (window.mcpeKeyboard && window.mcpeKeyboard.sync) window.mcpeKeyboard.sync();
 });
 
+EM_JS(void, mcpe_screen_changed_js, (), {
+	if (window.mcpeUpdateExitBtn) window.mcpeUpdateExitBtn();
+});
+
 extern "C" void mcpe_notify_keyboard_sync()
 {
 	mcpe_keyboard_sync_js();
+}
+
+extern "C" void mcpe_notify_screen_changed()
+{
+	mcpe_screen_changed_js();
 }
 
 void AppPlatform_sdl::showKeyboard()

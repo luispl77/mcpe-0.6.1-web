@@ -25,8 +25,8 @@ TextBox::TextBox( int id, int x, int y, int w, int h, const std::string& msg )
 
 void TextBox::setFocus(Minecraft* minecraft) {
 	if(!focused) {
-		minecraft->platform()->showKeyboard();
 		focused = true;
+		minecraft->platform()->showKeyboard();
 	}
 }
 
@@ -34,8 +34,8 @@ bool TextBox::loseFocus(Minecraft* minecraft) {
 	if(focused) {
 		// Was showKeyboard(), which is how you can tell nothing ever called it:
 		// giving up a field is the one moment the keyboard should go away.
-		minecraft->platform()->hideKeyboard();
 		focused = false;
+		minecraft->platform()->hideKeyboard();
 		return true;
 	}
 	return false;

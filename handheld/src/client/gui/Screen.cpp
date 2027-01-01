@@ -60,6 +60,19 @@ int Screen::fieldHitAt( int x, int y )
 	return 0;
 }
 
+bool Screen::focusFieldAt( int x, int y )
+{
+	for (unsigned int i = 0; i < textBoxes.size(); ++i) {
+		if (textBoxes[i]->isInside(x, y)) {
+			for (unsigned int j = 0; j < textBoxes.size(); ++j)
+				if (j != i) textBoxes[j]->focused = false;
+			textBoxes[i]->focused = true;
+			return true;
+		}
+	}
+	return false;
+}
+
 int Screen::getMobileInputMode()
 {
 	if (!hasFocusedTextBox()) return 0;
@@ -290,7 +303,9 @@ void Screen::mouseClicked( int x, int y, int buttonNum )
 		for (unsigned int i = 0; i < textBoxes.size(); ++i)
 			if (textBoxes[i]->isInside(x, y)) hit = textBoxes[i];
 
-		if (hit != NULL || !buttonAt(x, y)) {
+		// Ignore stale out-of-bounds clicks when the mobile soft keyboard
+		// resized the viewport between pointerdown and SDL_MOUSEBUTTONDOWN.
+		if (hit != NULL || (x >= 0 && y >= 0 && x < width && y < height && !buttonAt(x, y))) {
 			for (unsigned int i = 0; i < textBoxes.size(); ++i)
 				if (textBoxes[i] != hit) textBoxes[i]->loseFocus(minecraft);
 

@@ -16,6 +16,7 @@
 #include "server/ArgumentsSettings.h"
 #include "platform/time.h"
 #include "SharedConstants.h"
+#include "util/StringUtils.h"
 
 #define MAIN_CLASS NinecraftApp
 static App* g_app = 0;
@@ -81,8 +82,17 @@ int main(int numArguments, char* pszArgs[]) {
 	// A seed given on the command line, or the clock. atoll rather than atoi: a
 	// Minecraft seed is a 64-bit number and truncating it silently would hand
 	// back a different world than the one that was asked for.
-	const long long givenSeed = aSettings.getSeed().empty() ? 0 : atoll(aSettings.getSeed().c_str());
-	LevelSettings settings(givenSeed ? givenSeed : getEpochTimeS(),
+	const std::string rawSeed = Util::stringTrim(aSettings.getSeed());
+	long long givenSeed = getEpochTimeS();
+	if (!rawSeed.empty()) {
+		char* endp = NULL;
+		long long parsed = strtoll(rawSeed.c_str(), &endp, 10);
+		if (endp && *endp == '\0')
+			givenSeed = parsed;
+		else
+			givenSeed = (long long)Util::hashCode(rawSeed);
+	}
+	LevelSettings settings((long)givenSeed,
 	                       aSettings.getGameType() == 0 ? GameType::Survival : GameType::Creative);
 	float startTime = getTimeS();
 	((MAIN_CLASS*)g_app)->selectLevel(aSettings.getLevelDir(), aSettings.getLevelName(),  settings);
