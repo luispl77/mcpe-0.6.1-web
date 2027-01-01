@@ -1847,6 +1847,83 @@ void Level::setUpdateLights(bool doUpdate) {
 	_updateLights = doUpdate;
 }
 
+void Level::relightSkyGaps() {
+	if (dimension->hasCeiling) return;
+	bool prevUpdate = _updateLights;
+	_updateLights = true;
+
+	for (int cx = 0; cx < CHUNK_CACHE_WIDTH; ++cx) {
+		for (int cz = 0; cz < CHUNK_CACHE_WIDTH; ++cz) {
+			if (!hasChunk(cx, cz)) continue;
+			LevelChunk* lc = getChunk(cx, cz);
+			if (!lc || lc->isEmpty()) continue;
+
+			const unsigned char* blocks = lc->getBlockData();
+			const char* hmap = lc->heightmap;
+			DataLayer& sky = lc->skyLight;
+			const int bx = cx << 4;
+			const int bz = cz << 4;
+			bool chunkTouched = false;
+
+			for (int lx = 0; lx < 16; ++lx) {
+				const int wx = bx + lx;
+				for (int lz = 0; lz < 16; ++lz) {
+					const int wz = bz + lz;
+					const int colOff = (lx << 11) | (lz << 7);
+					const int h = hmap[(lz << 4) | lx] & 0xff;
+					const bool interior = (lx > 0 && lx < 15 && lz > 0 && lz < 15);
+
+					for (int y = 0; y < h; ++y) {
+						const int tile = blocks[colOff | y] & 0xff;
+						const int lb = Tile::lightBlock[tile];
+						if (lb >= 15) continue;
+						const int atten = (lb == 0) ? 1 : lb;
+						const int cur = sky.get(lx, y, lz);
+
+						int mx = 0;
+						if (interior) {
+							int n;
+							n = sky.get(lx - 1, y, lz); if (n > mx) mx = n;
+							n = sky.get(lx + 1, y, lz); if (n > mx) mx = n;
+							n = sky.get(lx, y, lz - 1); if (n > mx) mx = n;
+							n = sky.get(lx, y, lz + 1); if (n > mx) mx = n;
+						} else {
+							int n;
+							if (wx > 0) { n = getBrightness(LightLayer::Sky, wx - 1, y, wz); if (n > mx) mx = n; }
+							if (wx + 1 < LEVEL_WIDTH) { n = getBrightness(LightLayer::Sky, wx + 1, y, wz); if (n > mx) mx = n; }
+							if (wz > 0) { n = getBrightness(LightLayer::Sky, wx, y, wz - 1); if (n > mx) mx = n; }
+							if (wz + 1 < LEVEL_DEPTH) { n = getBrightness(LightLayer::Sky, wx, y, wz + 1); if (n > mx) mx = n; }
+						}
+						if (y > 0) {
+							int n = sky.get(lx, y - 1, lz);
+							if (n > mx) mx = n;
+						}
+						if (y + 1 < DEPTH) {
+							int n = sky.get(lx, y + 1, lz);
+							if (n > mx) mx = n;
+						}
+
+						if (mx - atten > cur) {
+							updateLight(LightLayer::Sky, wx, y, wz, wx, y, wz);
+							chunkTouched = true;
+						}
+					}
+				}
+			}
+
+			if (chunkTouched && lc->createdFromSave) {
+				lc->unsaved = true;
+			}
+		}
+	}
+
+	int guard = 4000;
+	while (guard-- > 0 && updateLights())
+		;
+
+	_updateLights = prevUpdate;
+}
+
 void Level::updateLight(const LightLayer& layer, int x0, int y0, int z0, int x1, int y1, int z1) {
     updateLight(layer, x0, y0, z0, x1, y1, z1, true);
 }

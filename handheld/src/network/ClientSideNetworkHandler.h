@@ -106,6 +106,7 @@ private:
     IntPair requestNextChunkIndexList[NumRequestChunks];
 	bool chunksLoaded[NumRequestChunks];
 	bool spawnChunkReady;
+	bool postChunksRelit;
 };
 
 #endif

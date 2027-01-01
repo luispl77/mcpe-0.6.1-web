@@ -43,7 +43,8 @@ ClientSideNetworkHandler::ClientSideNetworkHandler(Minecraft* minecraft, IRakNet
 	level(NULL),
 	requestNextChunkPosition(0),
     requestNextChunkIndex(0),
-    spawnChunkReady(false)
+    spawnChunkReady(false),
+    postChunksRelit(false)
 {
 	rakPeer = raknetInstance->getPeer();
 }
@@ -173,6 +174,7 @@ void ClientSideNetworkHandler::handle(const RakNet::RakNetGUID& source, StartGam
 {
 	LOGI("StartGamePacket\n");
 	spawnChunkReady = false;
+	postChunksRelit = false;
 
 #ifdef RPI
 	if (packet->gameType != GameType::Creative) {
@@ -712,6 +714,10 @@ void ClientSideNetworkHandler::handle(const RakNet::RakNetGUID& source, ChunkDat
 				level->setTile(update.x, update.y, update.z, tileId);
 		}
 		bufferedBlockUpdates.clear();
+		if (!postChunksRelit) {
+			postChunksRelit = true;
+			level->relightSkyGaps();
+		}
 	}
 	else
 	{

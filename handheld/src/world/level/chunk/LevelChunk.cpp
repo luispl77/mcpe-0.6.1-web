@@ -60,7 +60,7 @@ bool LevelChunk::setTileAndData(int x, int y, int z, int tile_, int data_) {
 
     int tile = tile_ & 0xff;
 
-    int oldHeight = heightmap[z << 4 | x];
+    int oldHeight = heightmap[z << 4 | x] & 0xff;
 
     int old = blocks[x << 11 | z << 7 | y];
     if (old == tile && data.get(x, y, z) == data_) return false;

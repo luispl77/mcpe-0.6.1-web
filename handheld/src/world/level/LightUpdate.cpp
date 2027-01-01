@@ -108,7 +108,11 @@ void LightUpdate::update(Level* level)
 
             bool ok = lastOk;
             if (ok && !interior) {
-                ok = level->hasChunksAt(x, 0, z, 1);
+                int xMin = (x > 0) ? (x - 1) : 0;
+                int xMax = (x < LEVEL_WIDTH - 1) ? (x + 1) : (LEVEL_WIDTH - 1);
+                int zMin = (z > 0) ? (z - 1) : 0;
+                int zMax = (z < LEVEL_DEPTH - 1) ? (z + 1) : (LEVEL_DEPTH - 1);
+                ok = level->hasChunksAt(xMin, 0, zMin, xMax, 0, zMax);
             }
 
             if (ok) {

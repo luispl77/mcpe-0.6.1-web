@@ -561,6 +561,7 @@ void Minecraft::prepareLevelFinish() {
 
 void Minecraft::prepareLevelSave() {
 	level->setUpdateLights(true);
+	level->relightSkyGaps();
 
 	for (int x = 0; x < CHUNK_CACHE_WIDTH; x++)
 	{
