@@ -9,6 +9,7 @@ HumanoidModel::HumanoidModel( float g /*= 0*/, float yOffset /*= 0*/ )
 	holdingRightHand(false),
 	sneaking(false),
 	bowAndArrow(false),
+	eating(false),
 	head(0, 0),
 	//ear (24, 0),
 	//hair(32, 0),
@@ -61,6 +62,8 @@ void HumanoidModel::render(Entity* e, float time, float r, float bob, float yRot
 				UseAnim::UseAnimation anim = item->getUseAnimation();
 				if(anim == UseAnim::bow) {
 					bowAndArrow = true;
+				} else if(anim == UseAnim::eat || anim == UseAnim::drink) {
+					eating = true;
 				}
 			}
 		}
@@ -75,6 +78,7 @@ void HumanoidModel::render(Entity* e, float time, float r, float bob, float yRot
 	leg0.render(scale);
 	leg1.render(scale);
 	bowAndArrow = false;
+	eating = false;
 	//hair.render(scale);
 }
 
@@ -151,7 +155,7 @@ void HumanoidModel::setupAnim( float time, float r, float bob, float yRot, float
 	arm0.yRot = 0;
 	arm1.yRot = 0;
 
-	if (attackTime > -9990) {
+	if (!eating && !bowAndArrow && attackTime > -9990) {
 		float swing = attackTime;
 		body.yRot = Mth::sin(Mth::sqrt(swing) * Mth::PI * 2) * 0.2f;
 		arm0.z = Mth::sin(body.yRot) * 5;
@@ -216,6 +220,13 @@ void HumanoidModel::setupAnim( float time, float r, float bob, float yRot, float
 		arm1.zRot -= bcos;
 		arm0.xRot += bsin;
 		arm1.xRot -= bsin;
+	}
+
+	if (eating) {
+		const float chew = Mth::abs(Mth::cos(bob * Mth::PI * 0.25f));
+		arm0.xRot = -1.70f + head.xRot * 0.5f + chew * 0.38f;
+		arm0.yRot = -0.45f + head.yRot * 0.5f;
+		arm0.zRot = 0.0f;
 	}
 }
 

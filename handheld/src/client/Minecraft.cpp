@@ -1200,7 +1200,10 @@ void Minecraft::handleMouseDown(int button, bool down) {
 #ifndef STANDALONE_SERVER
 #ifndef RPI
 	if(player->isUsingItem()) {
-		if(!down && !Keyboard::isKeyDown(options.keyUse.key)) {
+		bool holdingUse = down
+			|| Keyboard::isKeyDown(options.keyUse.key)
+			|| (!useTouchscreen() && Mouse::isButtonDown(MouseAction::ACTION_RIGHT));
+		if(!holdingUse) {
 			gameMode->releaseUsingItem(player);
 		}
 		return;
@@ -1234,12 +1237,32 @@ void Minecraft::handleMouseClick(int button) {
 
 void Minecraft::handleBuildAction(BuildActionIntention* action) {
 #ifndef STANDALONE_SERVER
+	if(player->isUsingItem())
+		return;
+	if (action->isRemove() && action->isInteract()) {
+		ItemInstance* held = player->inventory->getSelected();
+		if (held && held->getItem()) {
+			bool canStartUse = false;
+			if (held->getItem()->isFood()) {
+				canStartUse = !player->abilities.invulnerable && player->isHurt();
+			} else if (held->id == Item::bow->id) {
+				canStartUse = player->abilities.instabuild || player->hasResource(Item::arrow->id);
+			}
+			if (canStartUse) {
+				if (gameMode->useItem(player, level, held)) {
+					gameRenderer->itemInHandRenderer->itemUsed();
+				}
+				if (held && held->count <= 0) {
+					player->inventory->clearSlot(player->inventory->selected);
+				}
+				return;
+			}
+		}
+	}
 	if (action->isRemove()) {
 		if (missTime > 0) return;
 		player->swing();
 	}
-	if(player->isUsingItem())
-		return;
     bool mayUse = true;
 
 	if (!hitResult.isHit()) {

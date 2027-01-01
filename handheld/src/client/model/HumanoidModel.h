@@ -23,6 +23,7 @@ public:
 	bool holdingRightHand;
 	bool sneaking;
 	bool bowAndArrow;
+	bool eating;
 };
 
 #endif /*NET_MINECRAFT_CLIENT_MODEL__HumanoidModel_H__*/

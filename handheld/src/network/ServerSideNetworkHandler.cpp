@@ -798,6 +798,12 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, PlayerEq
 	if (!player) return;
 	if (rakPeer->GetMyGUID() == player->owner) return;
 
+	if (player->isUsingItem()) {
+		ItemInstance* usingIt = player->getUseItem();
+		if (!usingIt || usingIt->id != packet->itemId) {
+			player->stopUsingItem();
+		}
+	}
 	if (!minecraft->isCreativeMode()) {
 		// Select the matching hotbar slot without clobbering linkedSlots[0].
 		selectHeldItemOnServer(player, packet->itemId, packet->itemAuxValue);
@@ -889,22 +895,21 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, UseItemP
 	Entity* entity = level->getEntity(packet->entityId);
 	if (entity && entity->isPlayer()) {
 		Player* player = (Player*) entity;
-		int x = packet->x, y = packet->y, z = packet->z;
-		Tile* t = Tile::tiles[level->getTile(x, y, z)];
-
-		if (t == Tile::invisible_bedrock) return;
-		if (t && t->use(level, x, y, z, player)) return;
-		if (packet->item.isNull()) return;
-
-		ItemInstance* item = &packet->item;
-
-		if(packet->face == 255) {
-            // Special case: x,y,z means direction-of-action
-            player->aimDirection.set(packet->x / 32768.0f, packet->y / 32768.0f, packet->z / 32768.0f);
-			minecraft->gameMode->useItem(player, level, item);
+		if (packet->face == 255) {
+			if (packet->item.isNull()) return;
+			// Special case: x,y,z means direction-of-action
+			player->aimDirection.set(packet->x / 32768.0f, packet->y / 32768.0f, packet->z / 32768.0f);
+			minecraft->gameMode->useItem(player, level, &packet->item);
 		}
 		else {
-			minecraft->gameMode->useItemOn(player, level, item, packet->x, packet->y, packet->z, packet->face,
+			int x = packet->x, y = packet->y, z = packet->z;
+			Tile* t = Tile::tiles[level->getTile(x, y, z)];
+
+			if (t == Tile::invisible_bedrock) return;
+			if (t && t->use(level, x, y, z, player)) return;
+			if (packet->item.isNull()) return;
+
+			minecraft->gameMode->useItemOn(player, level, &packet->item, packet->x, packet->y, packet->z, packet->face,
 				Vec3(packet->clickX + packet->x, packet->clickY + packet->y, packet->clickZ + packet->z));
 		}
 		
