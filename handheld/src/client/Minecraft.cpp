@@ -319,7 +319,8 @@ void Minecraft::setLevel(Level* level, const std::string& message /* ="" */, Loc
 		if (!player && forceInsertPlayer)
 		{
 			player = forceInsertPlayer;
-			player->resetPos(false);
+			if (!level->isClientSide)
+				player->resetPos(false);
 			//level->addEntity(forceInsertPlayer);
 		}
 		else if (player != NULL) {

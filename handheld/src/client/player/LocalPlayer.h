@@ -105,6 +105,7 @@ private:
 	char sentInventoryLinks[9];
 	int sentInventorySelected;
 	int sentInventoryDelay;
+	int spawnWaitTicks;
 
 	int armorTypeHash;
 };

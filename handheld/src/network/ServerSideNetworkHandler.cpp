@@ -270,9 +270,11 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, LoginPac
 	level->loadPlayerData(newPlayer);
 
 	// Reset the player so he doesn't spawn inside blocks
-	while (newPlayer->y > 0) {
+	while (newPlayer->y > 0 && newPlayer->y < Level::DEPTH) {
 		newPlayer->setPos(newPlayer->x, newPlayer->y, newPlayer->z);
-		if (level->getCubes(newPlayer, newPlayer->bb).size() == 0) break;
+		AABB checkBB(newPlayer->bb.x0, newPlayer->bb.y0 + 0.01f, newPlayer->bb.z0,
+		             newPlayer->bb.x1, newPlayer->bb.y1, newPlayer->bb.z1);
+		if (level->getCubes(newPlayer, checkBB).size() == 0) break;
 		newPlayer->y += 1;
 	}
 	newPlayer->moveTo(newPlayer->x, newPlayer->y - newPlayer->heightOffset, newPlayer->z, newPlayer->yRot, newPlayer->xRot);

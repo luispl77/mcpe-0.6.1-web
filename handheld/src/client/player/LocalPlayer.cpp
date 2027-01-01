@@ -51,6 +51,7 @@ LocalPlayer::LocalPlayer(Minecraft* minecraft, Level* level, User* user, int dim
 	sentInventoryItemData(-1),
 	sentInventorySelected(-1),
 	sentInventoryDelay(40),
+	spawnWaitTicks(0),
 	autoJumpEnabled(true),
 	armorTypeHash(0)
 {
@@ -97,6 +98,13 @@ bool LocalPlayer::isSolidTile(int x, int y, int z) {
 }
 
 void LocalPlayer::tick() {
+	const bool waitingSpawnChunk = (level && level->isClientSide && minecraft && minecraft->netCallback
+	                                && !minecraft->netCallback->isSpawnChunkReady() && spawnWaitTicks < 100);
+	if (waitingSpawnChunk) {
+		spawnWaitTicks++;
+		xd = yd = zd = 0;
+		fallDistance = 0;
+	}
 
 	super::tick();
 	if(!useItem.isNull()) {
@@ -120,7 +128,7 @@ void LocalPlayer::tick() {
 	}
 	if (minecraft->isOnline())
 	{
-		if (std::abs(x - sentX) > .1f || std::abs(y - sentY) > .01f || std::abs(z - sentZ) > .1f || std::abs(sentRotX - xRot) > 1 || std::abs(sentRotY - yRot) > 1)
+		if (!waitingSpawnChunk && (std::abs(x - sentX) > .1f || std::abs(y - sentY) > .01f || std::abs(z - sentZ) > .1f || std::abs(sentRotX - xRot) > 1 || std::abs(sentRotY - yRot) > 1))
 		{
 			MovePlayerPacket packet(entityId, x, y - heightOffset, z, xRot, yRot);
 			minecraft->raknetInstance->send(packet);
@@ -208,6 +216,12 @@ void LocalPlayer::tick() {
 
 /*public*/
 void LocalPlayer::aiStep() {
+	if (level && level->isClientSide && minecraft && minecraft->netCallback
+	    && !minecraft->netCallback->isSpawnChunkReady() && spawnWaitTicks < 100) {
+		xd = yd = zd = 0;
+		fallDistance = 0;
+		return;
+	}
 	jumpTriggerTime--;
 	ascendTriggerTime--;
 	descendTriggerTime--;

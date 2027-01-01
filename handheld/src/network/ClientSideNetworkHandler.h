@@ -33,6 +33,7 @@ public:
 	virtual ~ClientSideNetworkHandler();
 
 	virtual void levelGenerated(Level* level);
+	virtual bool isSpawnChunkReady() const;
 
 	virtual void onConnect(const RakNet::RakNetGUID& hostGuid);
 	virtual void onUnableToConnect();
@@ -84,6 +85,7 @@ private:
     void arrangeRequestChunkOrder();
 
 	bool isChunkLoaded(int x, int z);
+	bool arePlayerChunksLoaded() const;
 	bool areAllChunksLoaded();
 	void clearChunksLoaded();
 private:
@@ -103,6 +105,7 @@ private:
     int requestNextChunkIndex;
     IntPair requestNextChunkIndexList[NumRequestChunks];
 	bool chunksLoaded[NumRequestChunks];
+	bool spawnChunkReady;
 };
 
 #endif

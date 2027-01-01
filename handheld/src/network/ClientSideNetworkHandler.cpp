@@ -42,7 +42,8 @@ ClientSideNetworkHandler::ClientSideNetworkHandler(Minecraft* minecraft, IRakNet
 	raknetInstance(raknetInstance),
 	level(NULL),
 	requestNextChunkPosition(0),
-    requestNextChunkIndex(0)
+    requestNextChunkIndex(0),
+    spawnChunkReady(false)
 {
 	rakPeer = raknetInstance->getPeer();
 }
@@ -80,6 +81,31 @@ bool ClientSideNetworkHandler::isChunkLoaded(int x, int z)
 	}
 	return chunksLoaded[x * CHUNK_CACHE_WIDTH + z];
 	//return areAllChunksLoaded();
+}
+
+bool ClientSideNetworkHandler::arePlayerChunksLoaded() const
+{
+	if (!minecraft || !minecraft->player)
+		return false;
+	const Player* p = minecraft->player;
+	int cx0 = Mth::floor(p->bb.x0) >> 4;
+	int cx1 = Mth::floor(p->bb.x1) >> 4;
+	int cz0 = Mth::floor(p->bb.z0) >> 4;
+	int cz1 = Mth::floor(p->bb.z1) >> 4;
+	for (int cx = cx0; cx <= cx1; ++cx) {
+		for (int cz = cz0; cz <= cz1; ++cz) {
+			if (cx < 0 || cx >= CHUNK_CACHE_WIDTH || cz < 0 || cz >= CHUNK_CACHE_WIDTH)
+				continue;
+			if (!chunksLoaded[cx * CHUNK_CACHE_WIDTH + cz])
+				return false;
+		}
+	}
+	return true;
+}
+
+bool ClientSideNetworkHandler::isSpawnChunkReady() const
+{
+	return spawnChunkReady;
 }
 
 void ClientSideNetworkHandler::onConnect(const RakNet::RakNetGUID& hostGuid)
@@ -140,6 +166,7 @@ void ClientSideNetworkHandler::handle(const RakNet::RakNetGUID& source, LoginSta
 void ClientSideNetworkHandler::handle(const RakNet::RakNetGUID& source, StartGamePacket* packet)
 {
 	LOGI("StartGamePacket\n");
+	spawnChunkReady = false;
 
 #ifdef RPI
 	if (packet->gameType != GameType::Creative) {
@@ -443,11 +470,18 @@ void ClientSideNetworkHandler::handle(const RakNet::RakNetGUID& source, MoveEnti
 	{
 		float xRot = packet->hasRot? packet->xRot : entity->xRot;
 		float yRot = packet->hasRot? packet->yRot : entity->yRot;
-		entity->lerpTo(packet->x, packet->y, packet->z, yRot, xRot, 3);
 		if (entity->isItemEntity()) {
-			entity->xo = packet->x;
-			entity->yo = packet->y;
-			entity->zo = packet->z;
+			// MoveEntityPacket_PosRot writes (e->y - e->heightOffset) for Mob::lerpTo,
+			// but Entity::lerpTo does not restore heightOffset; restore it here so the
+			// item is not pushed into the floor and ejected sideways by checkInTile.
+			float fixedY = packet->y + entity->heightOffset;
+			entity->lerpTo(packet->x, fixedY, packet->z, yRot, xRot, 3);
+			entity->xo = entity->xOld = packet->x;
+			entity->yo = entity->yOld = fixedY;
+			entity->zo = entity->zOld = packet->z;
+			entity->fallDistance = 0;
+		} else {
+			entity->lerpTo(packet->x, packet->y, packet->z, yRot, xRot, 3);
 		}
 	}
 }
@@ -631,6 +665,26 @@ void ClientSideNetworkHandler::handle(const RakNet::RakNetGUID& source, ChunkDat
 	chunk->unsaved = false;
 
 	chunksLoaded[packet->x * CHUNK_CACHE_WIDTH + packet->z] = true;
+
+	if (!spawnChunkReady && minecraft && minecraft->player && arePlayerChunksLoaded())
+	{
+		spawnChunkReady = true;
+		Player* p = minecraft->player;
+		// Now that the server's authoritative chunk(s) around the player have arrived,
+		// lift out of any solid blocks placed while offline.
+		while (p->y > 0 && p->y < Level::DEPTH) {
+			p->setPos(p->x, p->y, p->z);
+			AABB checkBB(p->bb.x0, p->bb.y0 + 0.01f, p->bb.z0, p->bb.x1, p->bb.y1, p->bb.z1);
+			if (level->getCubes(p, checkBB).empty()) break;
+			p->y += 1.0f;
+		}
+		p->xd = p->yd = p->zd = 0;
+		p->fallDistance = 0;
+		// In creative, if the saved position is airborne, resume flying instead of falling.
+		if (p->abilities.mayfly && !p->isInWater() && level->getCubes(p, p->bb.cloneMove(0, -1.25f, 0)).empty()) {
+			p->abilities.flying = true;
+		}
+	}
 
 	if (areAllChunksLoaded())
 	{
@@ -1010,6 +1064,7 @@ void ClientSideNetworkHandler::handle(const RakNet::RakNetGUID& source, Adventur
 
 void ClientSideNetworkHandler::clearChunksLoaded()
 {
+	spawnChunkReady = false;
 	// Init the chunk positions
 	for (int i = 0; i < NumRequestChunks; ++i) {
 		requestNextChunkIndexList[i].x = i/CHUNK_WIDTH;

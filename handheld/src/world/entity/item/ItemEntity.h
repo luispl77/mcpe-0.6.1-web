@@ -47,6 +47,7 @@ private:
 	int lifeTime;
 	float _sentX, _sentY, _sentZ;
 	bool _hasSentPos;
+	bool _sentRest;
 };
 
 #endif /*NET_MINECRAFT_WORLD_ENTITY_ITEM__ItemEntity_H__*/

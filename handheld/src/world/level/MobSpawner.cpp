@@ -38,27 +38,23 @@ int MobSpawner::tick(Level* level, bool spawnEnemies, bool spawnFriendlies) {
 	// (The code above is the same as in the java version)
 	// This code goes over the whole map one "row" at a time
 
-	// Spawn friendlies == loop over whole map, and disable Monster spawning this tick
 	if (spawnFriendlies) {
-		spawnEnemies = false;
 		for (int i = 0; i < 256; ++i)
-			chunksToPoll.insert( std::make_pair( ChunkPos(i>>4, i&15), false) );
-
+			chunksToPoll.insert(std::make_pair(ChunkPos(i>>4, i&15), false));
 	} else {
-		// Only spawn mobs, check around one player per tick (@todo: optimize the "count instances of"?)
-		static unsigned int _pid = 0;
-		if (++_pid >= level->players.size()) _pid = 0;
-		if (level->players.size()) {
-			Player* p = level->players[_pid];
+		// Poll active chunks around all online players within despawn range (80 blocks).
+		const int r = 5;
+		for (unsigned int pi = 0; pi < level->players.size(); ++pi) {
+			Player* p = level->players[pi];
+			if (!p || p->removed) continue;
 			int xx = Mth::floor(p->x / 16);
 			int zz = Mth::floor(p->z / 16);
-			int r = 128 / 16;
 			for (int x = -r; x <= r; x++)
 			for (int z = -r; z <= r; z++) {
 				const int cx = xx + x;
 				const int cz = zz + z;
 				if (cx >= 0 && cx < 16 && cz >= 0 && cz < 16)
-					chunksToPoll.insert(std::make_pair(ChunkPos(cx, cz), false ));
+					chunksToPoll.insert(std::make_pair(ChunkPos(cx, cz), false));
 			}
 		}
 	}
@@ -226,8 +222,16 @@ void MobSpawner::postProcessSpawnMobs(Level* level, Biome* biome, int xo, int zo
 /*static*/
 TilePos MobSpawner::getRandomPosWithin(Level* level, int xo, int zo) {
     int x = xo + level->random.nextInt(16);
-	int y = level->random.nextInt(Level::DEPTH); //@note: level->depth);
     int z = zo + level->random.nextInt(16);
+    int y;
+    if (level->random.nextInt(2) == 0) {
+        // Bias half of rolls near the surface so surface mobs & animals spawn reliably
+        // instead of wasting 98% of attempts inside solid rock or high sky.
+        int top = level->getHeightmap(x, z);
+        y = Mth::clamp(top + level->random.nextInt(5) - 2, 1, Level::DEPTH - 2);
+    } else {
+        y = level->random.nextInt(Level::DEPTH);
+    }
 
     return TilePos(x, y, z);
 }

@@ -439,7 +439,7 @@ void Player::aiStep() {
     tilt += (tTilt - tilt) * 0.8f;
 
     if (health > 0) {
-        EntityList& entities = level->getEntities(this, bb.grow(1, 0, 1));
+        EntityList& entities = level->getEntities(this, bb.grow(1, 0.5f, 1));
         for (unsigned int i = 0; i < entities.size(); i++) {
             Entity* e = entities[i];
             if (!e->removed) {

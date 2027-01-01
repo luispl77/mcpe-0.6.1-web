@@ -25,7 +25,8 @@ ItemEntity::ItemEntity( Level* level, float x, float y, float z, const ItemInsta
 	_sentX(x),
 	_sentY(y),
 	_sentZ(z),
-	_hasSentPos(false)
+	_hasSentPos(false),
+	_sentRest(false)
 {
 	entityRendererId = ER_ITEM_RENDERER;
 
@@ -52,7 +53,8 @@ ItemEntity::ItemEntity( Level* level )
 	_sentX(0.0f),
 	_sentY(0.0f),
 	_sentZ(0.0f),
-	_hasSentPos(false)
+	_hasSentPos(false),
+	_sentRest(false)
 {
 	entityRendererId = ER_ITEM_RENDERER;
 
@@ -107,13 +109,17 @@ void ItemEntity::tick()
 	}
 
 	if (!level->isClientSide && !removed && level->raknetInstance) {
+		bool atRest = onGround && std::fabs(xd) < 0.01f && std::fabs(yd) < 0.01f && std::fabs(zd) < 0.01f;
+		if (!atRest) _sentRest = false;
 		bool moved = !_hasSentPos ||
-		             std::fabs(x - _sentX) > 0.15f ||
-		             std::fabs(y - _sentY) > 0.15f ||
-		             std::fabs(z - _sentZ) > 0.15f;
-		bool shouldSync = (tickCount == 10 || tickCount == 25) ||
-		                  ((tickCount % 20) == 0 && moved);
-		if (shouldSync && moved) {
+		             std::fabs(x - _sentX) > 0.1f ||
+		             std::fabs(y - _sentY) > 0.1f ||
+		             std::fabs(z - _sentZ) > 0.1f;
+		bool restSync = atRest && !_sentRest;
+		bool shouldSync = restSync ||
+		                  ((tickCount == 4 || tickCount == 12 || tickCount == 25 || tickCount == 45) && moved) ||
+		                  ((tickCount % 15) == 0 && moved);
+		if (shouldSync) {
 			MoveEntityPacket_PosRot posPacket(this);
 			level->raknetInstance->send(posPacket);
 			SetEntityMotionPacket motPacket(this);
@@ -122,6 +128,7 @@ void ItemEntity::tick()
 			_sentY = y;
 			_sentZ = z;
 			_hasSentPos = true;
+			if (atRest) _sentRest = true;
 		}
 	}
 }

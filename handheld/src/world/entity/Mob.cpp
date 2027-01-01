@@ -1062,12 +1062,12 @@ void Mob::checkDespawn(Mob* nearestBlocking) {
 		float zd = nearestBlocking->z - z;
 		float sd = xd * xd + yd * yd + zd * zd;
 
-		if (removeIfFar && sd > 96 * 96) {
+		if (removeIfFar && sd > 80 * 80) {
 			//LOGI("removed some angry mob more than 10 meters away!\n");
 			remove();
 		}
 
-		if (noActionTime > 30 * SharedConstants::TicksPerSecond && random.nextInt(800) == 0 && removeIfFar && sd > 32 * 32)
+		if (noActionTime > 30 * SharedConstants::TicksPerSecond && random.nextInt(400) == 0 && removeIfFar && sd > 32 * 32)
 			remove();
 		else
 			noActionTime = 0;

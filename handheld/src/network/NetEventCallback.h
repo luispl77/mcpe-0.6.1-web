@@ -64,6 +64,7 @@ class NetEventCallback
 {
 public:
 	virtual void levelGenerated(Level* level) {}
+	virtual bool isSpawnChunkReady() const { return true; }
 	virtual ~NetEventCallback() {}
 
 	virtual void onConnect(const RakNet::RakNetGUID& hostGuid) {};
