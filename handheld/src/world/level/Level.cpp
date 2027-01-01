@@ -2341,6 +2341,7 @@ AdventureSettings::AdventureSettings()
 	noMvP(false),
 	immutableWorld(false),
 	showNameTags(true),
-	allowCreativeHazards(true)
+	allowCreativeHazards(true),
+	allowCreativeNetherReactor(true)
 {
 }

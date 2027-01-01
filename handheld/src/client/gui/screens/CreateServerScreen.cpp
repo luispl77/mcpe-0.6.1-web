@@ -8,17 +8,20 @@ static const int ID_CREATE = 1;
 static const int ID_CANCEL = 2;
 static const int ID_MODE    = 3;
 static const int ID_HAZARDS = 4;
+static const int ID_REACTOR = 5;
 
 CreateServerScreen::CreateServerScreen()
 :	bCreate(NULL),
 	bCancel(NULL),
 	bMode(NULL),
 	bHazards(NULL),
+	bReactor(NULL),
 	tName(10, ""),
 	tSeed(11, ""),
 	tPassword(12, ""),
 	creative(false),
 	creativeHazards(true),
+	creativeNetherReactor(true),
 	_state(STATE_EDITING)
 {
 	tName.placeholder = "Server name";
@@ -38,6 +41,7 @@ CreateServerScreen::~CreateServerScreen()
 	delete bCancel;
 	delete bMode;
 	delete bHazards;
+	delete bReactor;
 }
 
 void CreateServerScreen::init()
@@ -46,10 +50,12 @@ void CreateServerScreen::init()
 	bCancel = new Touch::TButton(ID_CANCEL, "Cancel");
 	bMode    = new Touch::TButton(ID_MODE,    "");
 	bHazards = new Touch::TButton(ID_HAZARDS, "");
+	bReactor = new Touch::TButton(ID_REACTOR, "");
 	updateModeLabel();
 
 	buttons.push_back(bMode);
 	buttons.push_back(bHazards);
+	buttons.push_back(bReactor);
 	buttons.push_back(bCreate);
 	buttons.push_back(bCancel);
 
@@ -65,9 +71,10 @@ void CreateServerScreen::init()
 
 void CreateServerScreen::setupPositions()
 {
+	const bool compact = (height < 185);
 	const int fieldW = 170;
-	const int fieldH = 18;
-	const int modeH  = 24;
+	const int fieldH = compact ? 16 : 18;
+	const int modeH  = compact ? 20 : 22;
 
 	/* Captions sit to the left of their boxes rather than above them. Above was
 	 * the obvious way round and it does not survive the touch GUI: that one is
@@ -79,13 +86,16 @@ void CreateServerScreen::setupPositions()
 	const int groupX = (width - (labelSpace + fieldW)) / 2;
 	const int fx = groupX + labelSpace;
 
-	const int by = height - 28;          // the Create / Cancel row
-	const int top = 22;                  // clear of the title
+	const int bottomBtnH = compact ? 22 : 24;
+	const int by = height - bottomBtnH - 4; // the Create / Cancel row
+	const int top = compact ? 18 : 20;      // clear of the title
+	const int availBottom = by - 12;        // room for status / error line
 
-	// Whatever is left over goes between the rows rather than under them.
-	int gap = (by - 8 - top - modeH - fieldH * 3) / 3;
-	if (gap < 4)  gap = 4;
-	if (gap > 16) gap = 16;
+	// Reserve space for 3 fields + Mode row + Creative toggles row so switching
+	// between Survival and Creative never shifts the fields or Mode button.
+	int gap = (availBottom - top - fieldH * 3 - modeH * 2) / 4;
+	if (gap < 3)  gap = 3;
+	if (gap > 12) gap = 12;
 	const int pitch = fieldH + gap;
 
 	tName.x = tSeed.x = tPassword.x = fx;
@@ -96,34 +106,52 @@ void CreateServerScreen::setupPositions()
 	tSeed.y     = top + pitch;
 	tPassword.y = top + pitch * 2;
 
+	bMode->x = fx;
 	bMode->y = top + pitch * 3;
+	bMode->width = fieldW;
 	bMode->height = modeH;
+
+	const int togglesY = bMode->y + modeH + gap;
 	if (creative) {
-		const int totalW = labelSpace + fieldW;
+		int rowW = 250;
+		if (rowW > width - 16) rowW = width - 16;
+		if (rowW < labelSpace + fieldW) rowW = labelSpace + fieldW;
+		const int rowX = (width - rowW) / 2;
 		const int gapX = 6;
-		const int modeW = (totalW - gapX) / 2 - 2;
-		const int hazW = totalW - gapX - modeW;
-		bMode->x = groupX;
-		bMode->width = modeW;
-		bHazards->x = groupX + modeW + gapX;
-		bHazards->y = bMode->y;
+		const int hazW = (rowW - gapX) / 2;
+		const int reacW = rowW - gapX - hazW;
+
+		bHazards->x = rowX;
+		bHazards->y = togglesY;
 		bHazards->width = hazW;
 		bHazards->height = modeH;
 		bHazards->visible = true;
 		bHazards->active = true;
+
+		bReactor->x = rowX + hazW + gapX;
+		bReactor->y = togglesY;
+		bReactor->width = reacW;
+		bReactor->height = modeH;
+		bReactor->visible = true;
+		bReactor->active = true;
 	} else {
-		bMode->x = fx;
-		bMode->width = fieldW;
 		bHazards->x = fx;
-		bHazards->y = bMode->y;
+		bHazards->y = togglesY;
 		bHazards->width = 0;
 		bHazards->height = 0;
 		bHazards->visible = false;
 		bHazards->active = false;
+
+		bReactor->x = fx;
+		bReactor->y = togglesY;
+		bReactor->width = 0;
+		bReactor->height = 0;
+		bReactor->visible = false;
+		bReactor->active = false;
 	}
 
 	bCreate->width = bCancel->width = 96;
-	bCreate->height = bCancel->height = 24;
+	bCreate->height = bCancel->height = bottomBtnH;
 	bCancel->x = width / 2 - 4 - bCancel->width;
 	bCreate->x = width / 2 + 4;
 	bCreate->y = bCancel->y = by;
@@ -135,6 +163,8 @@ void CreateServerScreen::updateModeLabel()
 		bMode->msg = creative ? "Mode: Creative" : "Mode: Survival";
 	if (bHazards)
 		bHazards->msg = creativeHazards ? "TNT/Liquids: On" : "TNT/Liquids: Off";
+	if (bReactor)
+		bReactor->msg = creativeNetherReactor ? "Nether Reactor: On" : "Nether Reactor: Off";
 }
 
 void CreateServerScreen::buttonClicked(Button* button)
@@ -151,6 +181,12 @@ void CreateServerScreen::buttonClicked(Button* button)
 
 	if (button->id == ID_HAZARDS && creative) {
 		creativeHazards = !creativeHazards;
+		updateModeLabel();
+		return;
+	}
+
+	if (button->id == ID_REACTOR && creative) {
+		creativeNetherReactor = !creativeNetherReactor;
 		updateModeLabel();
 		return;
 	}
@@ -174,7 +210,8 @@ void CreateServerScreen::buttonClicked(Button* button)
 		                                    creative ? "creative" : "survival",
 		                                    tSeed.text,
 		                                    tPassword.text,
-		                                    creative ? creativeHazards : true);
+		                                    creative ? creativeHazards : true,
+		                                    creative ? creativeNetherReactor : true);
 		_state = STATE_SENDING;
 	}
 }
@@ -228,10 +265,11 @@ void CreateServerScreen::render(int xm, int ym, float a)
 
 	super::render(xm, ym, a);
 
+	const int msgY = (bCreate ? bCreate->y : (height - 28)) - 11;
 	if (_state == STATE_SENDING)
-		drawCenteredString(minecraft->font, "Creating server...", width / 2, height - 48, 0xffffffff);
+		drawCenteredString(minecraft->font, "Creating server...", width / 2, msgY, 0xffffffff);
 	else if (!_error.empty())
-		drawCenteredString(minecraft->font, _error, width / 2, height - 48, 0xffff5555);
+		drawCenteredString(minecraft->font, _error, width / 2, msgY, 0xffff5555);
 }
 
 bool CreateServerScreen::isInGameScreen() { return false; }

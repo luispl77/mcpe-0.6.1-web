@@ -17,6 +17,8 @@ public:
 	std::string getSeed();
 	bool getAllowCreativeHazards();
 	bool hasExplicitCreativeHazards();
+	bool getAllowCreativeNetherReactor();
+	bool hasExplicitCreativeNetherReactor();
 	std::string getModerationFile();
 private:
 	std::string cachePath;
@@ -30,6 +32,8 @@ private:
 	std::string seed;
 	bool allowCreativeHazards;
 	bool creativeHazardsExplicit;
+	bool allowCreativeNetherReactor;
+	bool creativeNetherReactorExplicit;
 	std::string moderationFile;
 };
 

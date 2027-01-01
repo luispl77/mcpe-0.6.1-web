@@ -3,7 +3,7 @@
 #include <string.h>
 #include <stdlib.h>
 ArgumentsSettings::ArgumentsSettings(int numArguments, char** arguments)
-: externalPath("."), levelName("level"), showHelp(false), port(19132), serverKey(""), cachePath("."), levelDir("level"), gameType(1), seed(""), allowCreativeHazards(true), creativeHazardsExplicit(false), moderationFile("") {
+: externalPath("."), levelName("level"), showHelp(false), port(19132), serverKey(""), cachePath("."), levelDir("level"), gameType(1), seed(""), allowCreativeHazards(true), creativeHazardsExplicit(false), allowCreativeNetherReactor(true), creativeNetherReactorExplicit(false), moderationFile("") {
 	for(int a = 0; a < numArguments; ++a) {
 		if(strcmp(arguments[a], "--help") == 0) {
 			showHelp = true;
@@ -54,6 +54,12 @@ ArgumentsSettings::ArgumentsSettings(int numArguments, char** arguments)
 		} else if(strcmp(arguments[a], "--creative-hazards") == 0) {
 			allowCreativeHazards = true;
 			creativeHazardsExplicit = true;
+		} else if(strcmp(arguments[a], "--no-creative-nether-reactor") == 0) {
+			allowCreativeNetherReactor = false;
+			creativeNetherReactorExplicit = true;
+		} else if(strcmp(arguments[a], "--creative-nether-reactor") == 0) {
+			allowCreativeNetherReactor = true;
+			creativeNetherReactorExplicit = true;
 		} else if(strcmp(arguments[a], "--moderation") == 0) {
 			if(a + 1 < numArguments) {
 				moderationFile = std::string(arguments[a+1]);
@@ -96,6 +102,12 @@ bool ArgumentsSettings::getAllowCreativeHazards() {
 }
 bool ArgumentsSettings::hasExplicitCreativeHazards() {
 	return creativeHazardsExplicit;
+}
+bool ArgumentsSettings::getAllowCreativeNetherReactor() {
+	return allowCreativeNetherReactor;
+}
+bool ArgumentsSettings::hasExplicitCreativeNetherReactor() {
+	return creativeNetherReactorExplicit;
 }
 std::string ArgumentsSettings::getModerationFile() {
 	return moderationFile;

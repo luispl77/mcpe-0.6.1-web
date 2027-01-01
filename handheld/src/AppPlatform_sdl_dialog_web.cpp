@@ -160,9 +160,9 @@ EM_JS(int, mcpe_servers_enabled, (), {
 	return (window.mcpeServers && window.mcpeServers.enabled()) ? 1 : 0;
 });
 
-EM_JS(void, mcpe_servers_create, (const char* name, const char* mode, const char* seed, const char* password, int allowCreativeHazards), {
+EM_JS(void, mcpe_servers_create, (const char* name, const char* mode, const char* seed, const char* password, int allowCreativeHazards, int allowCreativeNetherReactor), {
 	if (window.mcpeServers)
-		window.mcpeServers.create(UTF8ToString(name), UTF8ToString(mode), UTF8ToString(seed), UTF8ToString(password), allowCreativeHazards !== 0);
+		window.mcpeServers.create(UTF8ToString(name), UTF8ToString(mode), UTF8ToString(seed), UTF8ToString(password), allowCreativeHazards !== 0, allowCreativeNetherReactor !== 0);
 });
 
 /// USERINPUT_NOTINITED while the request is in flight, then OK or CANCEL.
@@ -177,9 +177,12 @@ bool AppPlatform_sdl::canCreateServers()
 
 void AppPlatform_sdl::createServer(const std::string& name, const std::string& mode,
                                    const std::string& seed, const std::string& password,
-                                   bool allowCreativeHazards)
+                                   bool allowCreativeHazards,
+                                   bool allowCreativeNetherReactor)
 {
-	mcpe_servers_create(name.c_str(), mode.c_str(), seed.c_str(), password.c_str(), allowCreativeHazards ? 1 : 0);
+	mcpe_servers_create(name.c_str(), mode.c_str(), seed.c_str(), password.c_str(),
+	                    allowCreativeHazards ? 1 : 0,
+	                    allowCreativeNetherReactor ? 1 : 0);
 }
 
 int AppPlatform_sdl::createServerStatus()

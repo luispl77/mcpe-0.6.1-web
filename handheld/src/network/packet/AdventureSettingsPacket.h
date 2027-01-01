@@ -15,6 +15,7 @@ public:
 		StaticTime		= 16,
 		ShowNameTags	= 32,
 		NoCreativeHazards = 64,
+		NoCreativeNetherReactor = 128,
 	};
 
 	AdventureSettingsPacket() {}
@@ -29,6 +30,7 @@ public:
 		set(StaticTime,		!settings.doTickTime);
 		set(ShowNameTags,	settings.showNameTags);
 		set(NoCreativeHazards,	!settings.allowCreativeHazards);
+		set(NoCreativeNetherReactor,	!settings.allowCreativeNetherReactor);
 	}
 
 	void write(RakNet::BitStream* bitStream)
@@ -56,6 +58,7 @@ public:
 		adventureSettings.doTickTime	= !isSet(StaticTime);
 		adventureSettings.showNameTags	= isSet(ShowNameTags);
 		adventureSettings.allowCreativeHazards = !isSet(NoCreativeHazards);
+		adventureSettings.allowCreativeNetherReactor = !isSet(NoCreativeNetherReactor);
 	}
 
 	unsigned int flags;

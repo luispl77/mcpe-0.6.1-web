@@ -798,6 +798,10 @@ function defaultCreativeHazards(id) {
 	return id !== 'global-creative';
 }
 
+function defaultCreativeNetherReactor(id) {
+	return id !== 'global-creative';
+}
+
 function publish() {
 	if (leaving) return;
 	const list = [];
@@ -806,6 +810,7 @@ function publish() {
 		list.push({
 			id: s.id, name: s.name, world: s.world, mode: s.mode, seed: s.seed,
 			creativeHazards: s.creativeHazards !== false,
+			creativeNetherReactor: s.creativeNetherReactor !== false,
 			host: '127.0.0.1', port: s.port, up: !!s.child,
 			players: players, playerCount: players.length, maxPlayers: 16,
 			salt: s.salt, passwordHash: s.passwordHash,
@@ -939,6 +944,7 @@ function start(entry) {
 		'--gamemode', entry.mode === 'survival' ? 'survival' : 'creative'
 	].concat(entry.seed ? ['--seed', entry.seed] : [])
 	 .concat(entry.mode !== 'survival' && entry.creativeHazards === false ? ['--no-creative-hazards'] : [])
+	 .concat(entry.mode !== 'survival' && entry.creativeNetherReactor === false ? ['--no-creative-nether-reactor'] : [])
 	 .concat(MODERATION_FILE ? ['--moderation', MODERATION_FILE] : []), { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
 
 	relay(child.stdout, entry);
@@ -1614,6 +1620,7 @@ const server = http.createServer((req, res) => {
 				 * later would just be a lie the board told about the world. */
 				mode: body.mode === 'survival' ? 'survival' : 'creative',
 				creativeHazards: body.creativeHazards === false ? false : defaultCreativeHazards(id),
+				creativeNetherReactor: body.creativeNetherReactor === false ? false : defaultCreativeNetherReactor(id),
 				/* Numeric seeds stay as numbers (including "0"); text seeds like
 				 * "nyan" are hashed with MCPE 0.6.1 Util::hashCode into a safe
 				 * integer string. Empty means the server picks one. */
@@ -1832,6 +1839,7 @@ function restore() {
 			port: port,
 			mode: entry.mode === 'survival' ? 'survival' : 'creative',
 			creativeHazards: typeof entry.creativeHazards === 'boolean' ? entry.creativeHazards : defaultCreativeHazards(id),
+			creativeNetherReactor: typeof entry.creativeNetherReactor === 'boolean' ? entry.creativeNetherReactor : defaultCreativeNetherReactor(id),
 			seed: parseMcpeSeed(entry.seed),
 			salt: typeof entry.salt === 'string' ? entry.salt : '',
 			passwordHash: typeof entry.passwordHash === 'string' ? entry.passwordHash : '',

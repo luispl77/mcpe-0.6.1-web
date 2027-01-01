@@ -3359,7 +3359,7 @@
     window.mcpeServers = {
       enabled: function () { return !!url; },
 
-      create: function (name, mode, seed, password, allowCreativeHazards) {
+      create: function (name, mode, seed, password, allowCreativeHazards, allowCreativeNetherReactor) {
         if (!url) { status = CANCEL; return; }
         status = NOTINITED;
         last = null;
@@ -3374,6 +3374,7 @@
             seed: (seed || '').trim(),
             password: password || '',
             creativeHazards: allowCreativeHazards !== false,
+            creativeNetherReactor: allowCreativeNetherReactor !== false,
             // Signed in, the world belongs to the account and no secret comes
             // back at all. Signed out this is absent and the old path runs.
             token: tok

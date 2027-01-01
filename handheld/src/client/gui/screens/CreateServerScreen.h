@@ -50,6 +50,7 @@ private:
 	Button* bCancel;
 	Button* bMode;
 	Button* bHazards;
+	Button* bReactor;
 
 	TextBox tName;
 	TextBox tSeed;
@@ -57,6 +58,7 @@ private:
 
 	bool creative;
 	bool creativeHazards;
+	bool creativeNetherReactor;
 
 	enum State { STATE_EDITING, STATE_SENDING };
 	State _state;

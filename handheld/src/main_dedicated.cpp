@@ -62,6 +62,7 @@ int main(int numArguments, char* pszArgs[]) {
 		printf("--port - The port to run the server on. [default: %d]\n", defaultSettings.getPort());
 		printf("--gamemode - survival or creative. [default: creative]\n");
 		printf("--no-creative-hazards - disable Flint & Steel, Water, and Lava in Creative.\n");
+		printf("--no-creative-nether-reactor - disable Nether Reactor Core activation in Creative.\n");
 		printf("--seed - world seed, blank for one from the clock.\n");
 		printf("--serverkey - The key that the server should use for API calls. [default: \"%s\"]\n", defaultSettings.getServerKey().c_str());
 		printf("-------------------------------------------------------\n");
@@ -103,6 +104,10 @@ int main(int numArguments, char* pszArgs[]) {
 		if (!aSettings.hasExplicitCreativeHazards() && aSettings.getLevelDir() == "global-creative")
 			allowHazards = false;
 		((MAIN_CLASS*)g_app)->level->adventureSettings.allowCreativeHazards = allowHazards;
+		bool allowReactor = aSettings.getAllowCreativeNetherReactor();
+		if (!aSettings.hasExplicitCreativeNetherReactor() && aSettings.getLevelDir() == "global-creative")
+			allowReactor = false;
+		((MAIN_CLASS*)g_app)->level->adventureSettings.allowCreativeNetherReactor = allowReactor;
 	}
 	((MAIN_CLASS*)g_app)->hostMultiplayer(aSettings.getPort());
 	std::string modFilePath = aSettings.getModerationFile();

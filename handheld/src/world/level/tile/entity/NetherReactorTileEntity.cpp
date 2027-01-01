@@ -23,7 +23,7 @@ bool NetherReactorTileEntity::shouldSave() {
 }
 
 void NetherReactorTileEntity::lightItUp( int x, int y, int z ) {
-	//if(!isInitilized && !hasFinished) {
+	if (isInitialized || hasFinished) return;
 	curLevel = 0;
 	NetherReactor::setPhase(level, x, y, z, 1);
 		isInitialized = true;
@@ -177,14 +177,14 @@ ItemInstance NetherReactorTileEntity::GetLowOddsSpawnItem() {
 			Item::painting,
 			Item::door_wood
 		};
-		int itemIndex = level->random.nextInt(sizeof(items) / 4);
+		int itemIndex = level->random.nextInt(sizeof(items) / sizeof(items[0]));
 		Item* itemToSpawn = items[itemIndex];
 		return ItemInstance(itemToSpawn);
 	} else {
 		static Tile* tiles[] = {
 			Tile::bookshelf
 		};
-		int tileIndex = level->random.nextInt(sizeof(tiles) / 4);
+		int tileIndex = level->random.nextInt(sizeof(tiles) / sizeof(tiles[0]));
 		Tile* tileToSpawn = tiles[tileIndex];
 		return ItemInstance(tileToSpawn);
 	}
@@ -192,7 +192,7 @@ ItemInstance NetherReactorTileEntity::GetLowOddsSpawnItem() {
 
 bool NetherReactorTileEntity::checkLevelChange( int progress ) {
 	static const int levelChangeTime[] = {10, 13, 20, 22, 25, 30, 34, 36, 38, 40};
-	const int count = sizeof(levelChangeTime) / 4;
+	const int count = sizeof(levelChangeTime) / sizeof(levelChangeTime[0]);
 	for(int a = 0; a < count; ++a) {
 		if(levelChangeTime[a] == progress)
 			return true;

@@ -58,7 +58,8 @@ public:
 	bool canCreateServers();
 	void createServer(const std::string& name, const std::string& mode,
 	                  const std::string& seed, const std::string& password,
-	                  bool allowCreativeHazards = true);
+	                  bool allowCreativeHazards = true,
+	                  bool allowCreativeNetherReactor = true);
 	int  createServerStatus();
 
 	bool canManageServer(unsigned int route);
