@@ -23,6 +23,7 @@ int ChestTileEntity::getContainerSize() const
 
 ItemInstance* ChestTileEntity::getItem( int slot )
 {
+	if (slot < 0 || slot >= ItemsSize) return NULL;
 	return items[slot];
 }
 
@@ -57,8 +58,12 @@ ItemInstance ChestTileEntity::removeItemNoUpdate( int slot )
 
 void ChestTileEntity::setItem( int slot, ItemInstance* item )
 {
+	if (slot < 0 || slot >= ItemsSize) return;
 	items[slot] = item? *item : ItemInstance();
-	if (item != NULL && item->count > getMaxStackSize()) item->count = getMaxStackSize();
+	if (item != NULL && item->count > getMaxStackSize()) {
+		item->count = getMaxStackSize();
+		items[slot].count = getMaxStackSize();
+	}
 	this->setChanged();
 }
 */

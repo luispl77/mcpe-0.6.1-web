@@ -20,6 +20,7 @@
 #endif
 #include "../server/ServerPlayer.h"
 #include "../world/entity/item/FallingTile.h"
+#include "../world/entity/EntityEvent.h"
 
 #define TIMES(x) for(int itc ## __LINE__ = 0; itc ## __LINE__ < x; ++ itc ## __LINE__)
 
@@ -1006,19 +1007,177 @@ void ServerSideNetworkHandler::onReady_RequestedChunks(const RakNet::RakNetGUID&
 	}
 }
 
+// --- Server-side anti-cheat & packet validation helpers (C++98) ---
+static bool isFiniteCoordServer(float v) {
+	return (v == v) && (v > -1000000.0f) && (v < 1000000.0f);
+}
+
+static bool isValidBlockCoordServer(int x, int y, int z) {
+	return x >= 0 && x < LEVEL_WIDTH && z >= 0 && z < LEVEL_DEPTH && y >= 0 && y < LEVEL_HEIGHT;
+}
+
+static bool isWithinReachServer(const Player* p, float tx, float ty, float tz, float maxDist) {
+	if (!p) return false;
+	float dx = p->x - tx;
+	float dy = p->y - ty;
+	float dz = p->z - tz;
+	return (dx * dx + dy * dy + dz * dz) <= (maxDist * maxDist);
+}
+
+static bool isValidItemIdServer(int id) {
+	return id > 0 && id < Item::MAX_ITEMS && Item::items[id] != NULL;
+}
+
+static bool isAlwaysForbiddenItemIdServer(int id) {
+	switch (id) {
+	case 7:   // Tile::unbreakable (Bedrock)
+	case 26:  // Tile::bed (placed block form; item is 355)
+	case 43:  // Tile::stoneSlab (double slab; item is 44)
+	case 51:  // Tile::fire (raw fire block; item is flintAndSteel 259)
+	case 59:  // Tile::crops (planted wheat; item is seeds_wheat 295)
+	case 60:  // Tile::farmland
+	case 62:  // Tile::furnace_lit (item is 61)
+	case 63:  // Tile::sign (placed block; item is 323)
+	case 64:  // Tile::door_wood (placed block; item is 324)
+	case 68:  // Tile::wallSign (placed block; item is 323)
+	case 71:  // Tile::door_iron (placed block)
+	case 74:  // Tile::redStoneOre_lit
+	case 83:  // Tile::reeds (placed block; item is 338)
+	case 95:  // Tile::invisible_bedrock
+	case 105: // Tile::melonStem (item is seeds_melon 362)
+	case 246: // Tile::glowingObsidian (reactor animation tile)
+	case 248: // Tile::info_updateGame1
+	case 249: // Tile::info_updateGame2
+	case 253: // Tile::grass_carried
+	case 254: // Tile::leaves_carried
+	case 255: // Tile::info_reserved6
+	case 456: // Item::camera (unused dev item)
+		return true;
+	default:
+		return false;
+	}
+}
+
+static bool isAllowedItemForModeServer(int id, bool isCreative, const Level* level) {
+	if (!isValidItemIdServer(id)) return false;
+	if (isAlwaysForbiddenItemIdServer(id)) return false;
+
+	if (isCreative) {
+		if (level && !level->adventureSettings.allowCreativeHazards) {
+			if (id == Item::flintAndSteel->id
+				|| id == Tile::water->id || id == Tile::calmWater->id
+				|| id == Tile::lava->id || id == Tile::calmLava->id) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	// Survival-unobtainable tiles/items in MCPE 0.6.1
+	switch (id) {
+	case 2:   // Tile::grass (no Silk Touch)
+	case 8:   // Tile::water
+	case 9:   // Tile::calmWater
+	case 10:  // Tile::lava
+	case 11:  // Tile::calmLava
+	case 16:  // Tile::coalOre
+	case 21:  // Tile::lapisOre
+	case 30:  // Tile::web
+	case 31:  // Tile::tallgrass
+	case 56:  // Tile::emeraldOre
+	case 73:  // Tile::redStoneOre
+	case 78:  // Tile::topSnow
+	case 79:  // Tile::ice
+	case 302: // Item::helmet_chain
+	case 303: // Item::chestplate_chain
+	case 304: // Item::leggings_chain
+	case 305: // Item::boots_chain
+	case 330: // Item::door_iron
+		return false;
+	default:
+		return true;
+	}
+}
+
+static bool sanitizePacketItemServer(ItemInstance& item, bool isCreative, const Level* level) {
+	if (item.isNull()) return true;
+	if (!isAllowedItemForModeServer(item.id, isCreative, level)) {
+		item.setNull();
+		return false;
+	}
+	if (!isCreative) {
+		if (item.count <= 0) {
+			item.setNull();
+			return true;
+		}
+		int maxStack = Item::items[item.id]->getMaxStackSize();
+		if (maxStack <= 0 || maxStack > 64) maxStack = 64;
+		if (item.count > maxStack) item.count = maxStack;
+	}
+	return true;
+}
+
+static bool playerCarriesItemServer(Player* p, int itemId) {
+	if (!p || itemId <= 0) return false;
+	if (p->inventory) {
+		const int sz = p->inventory->getContainerSize();
+		for (int i = 0; i < sz; ++i) {
+			ItemInstance* it = p->inventory->getItem(i);
+			if (it && !it->isNull() && it->id == itemId && it->count > 0)
+				return true;
+		}
+	}
+	for (int a = 0; a < 4; ++a) {
+		ItemInstance* ar = p->getArmor(a);
+		if (ar && !ar->isNull() && ar->id == itemId)
+			return true;
+	}
+	return false;
+}
+
+static void sendAdjacentTileSyncServer(Level* level, int x, int y, int z, int face) {
+	if (!level) return;
+	if (isValidBlockCoordServer(x, y, z))
+		level->sendTileUpdated(x, y, z);
+	int ax = x, ay = y, az = z;
+	switch (face) {
+		case Facing::DOWN:  ay--; break;
+		case Facing::UP:    ay++; break;
+		case Facing::NORTH: az--; break;
+		case Facing::SOUTH: az++; break;
+		case Facing::WEST:  ax--; break;
+		case Facing::EAST:  ax++; break;
+		default: break;
+	}
+	if (isValidBlockCoordServer(ax, ay, az))
+		level->sendTileUpdated(ax, ay, az);
+}
+
 void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, MovePlayerPacket* packet)
 {
 	if (!level) return;
 
-	//LOGI("MovePlayerPacket\n");
-	if (Entity* entity = level->getEntity(packet->entityId))
-	{
-		entity->xd = entity->yd = entity->zd = 0;
-		entity->lerpTo(packet->x, packet->y, packet->z, packet->yRot, packet->xRot, 3);
-
-		// broadcast this packet to other clients
-		redistributePacket(packet, source);
+	Entity* entity = level->getEntity(packet->entityId);
+	if (!entity || !entity->isPlayer()) return;
+	Player* player = (Player*)entity;
+	if (!(player->owner == source)) {
+		LOGW("[ANTICHEAT] MovePlayer spoofed entity=%d by guid=%s\n", packet->entityId, source.ToString());
+		return;
 	}
+	if (!isFiniteCoordServer(packet->x) || !isFiniteCoordServer(packet->y) || !isFiniteCoordServer(packet->z)
+		|| !isFiniteCoordServer(packet->xRot) || !isFiniteCoordServer(packet->yRot)
+		|| packet->x < -16.0f || packet->x > (float)LEVEL_WIDTH + 16.0f
+		|| packet->z < -16.0f || packet->z > (float)LEVEL_DEPTH + 16.0f
+		|| packet->y < -64.0f || packet->y > 320.0f) {
+		LOGW("[ANTICHEAT] MovePlayer invalid coords (%.1f,%.1f,%.1f) from %s\n", packet->x, packet->y, packet->z, player->name.c_str());
+		return;
+	}
+
+	entity->xd = entity->yd = entity->zd = 0;
+	entity->lerpTo(packet->x, packet->y, packet->z, packet->yRot, packet->xRot, 3);
+
+	// broadcast this packet to other clients
+	redistributePacket(packet, source);
 }
 
 void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, RemoveBlockPacket* packet){
@@ -1027,14 +1186,38 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, RemoveBl
 	Player* player = getPlayer(source);
 	if (!player) return;
 
-	player->swing();
-
 	int x = packet->x, y = packet->y, z = packet->z;
+	if (!isValidBlockCoordServer(x, y, z)) return;
 
-	// code copied from GameMode.cpp
+	const bool isCreative = minecraft->isCreativeMode();
+	const float maxReach = isCreative ? 14.5f : 7.5f;
+	if (!isWithinReachServer(player, x + 0.5f, y + 0.5f, z + 0.5f, maxReach)) {
+		LOGW("[ANTICHEAT] RemoveBlock out of reach (%d,%d,%d) by %s\n", x, y, z, player->name.c_str());
+		level->sendTileUpdated(x, y, z);
+		return;
+	}
+
 	int oldId = level->getTile(x, y, z);
 	int data = level->getData(x, y, z);
 	Tile* oldTile = Tile::tiles[oldId];
+	if (oldId == Tile::invisible_bedrock->id) {
+		level->sendTileUpdated(x, y, z);
+		return;
+	}
+	if (!isCreative) {
+		if (oldId == Tile::unbreakable->id
+			|| oldId == Tile::water->id || oldId == Tile::calmWater->id
+			|| oldId == Tile::lava->id || oldId == Tile::calmLava->id
+			|| (oldTile != NULL && oldTile->destroySpeed < 0.0f)) {
+			LOGW("[ANTICHEAT] RemoveBlock unbreakable tile=%d at (%d,%d,%d) by %s\n", oldId, x, y, z, player->name.c_str());
+			level->sendTileUpdated(x, y, z);
+			return;
+		}
+	}
+
+	player->swing();
+
+	// code copied from GameMode.cpp
 	bool changed = level->setTile(x, y, z, 0);
 	if (oldTile != NULL && changed) {
 		level->playSound(x + 0.5f, y + 0.5f, z + 0.5f, oldTile->soundType->getBreakSound(), (oldTile->soundType->getVolume() + 1) / 2, oldTile->soundType->getPitch() * 0.8f);
@@ -1172,7 +1355,17 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, PlayerEq
 			player->stopUsingItem();
 		}
 	}
-	if (!minecraft->isCreativeMode()) {
+	packet->entityId = player->entityId;
+	const bool isCreative = minecraft->isCreativeMode();
+	if (packet->itemId != 0 && !isAllowedItemForModeServer(packet->itemId, isCreative, level)) {
+		LOGW("[ANTICHEAT] PlayerEquipment blocked item=%d by %s\n", (int)packet->itemId, player->name.c_str());
+		if (isCreative) {
+			player->inventory->clearSlot(Inventory::MAX_SELECTION_SIZE);
+		}
+		return;
+	}
+
+	if (!isCreative) {
 		// Select the matching hotbar slot without clobbering linkedSlots[0].
 		selectHeldItemOnServer(player, packet->itemId, packet->itemAuxValue);
 		ItemInstance* held = player->inventory->getSelected();
@@ -1185,15 +1378,8 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, PlayerEq
 	// Creative mode: fake held item in slot 9 (creative inventory is never saved)
 	int slot = Inventory::MAX_SELECTION_SIZE;
 	if (slot >= 0) {
-		bool blockedHazard = !level->adventureSettings.allowCreativeHazards
-			&& (packet->itemId == Item::flintAndSteel->id
-				|| packet->itemId == Tile::water->id
-				|| packet->itemId == Tile::calmWater->id
-				|| packet->itemId == Tile::lava->id
-				|| packet->itemId == Tile::calmLava->id);
-		if (packet->itemId == 0 || blockedHazard) {
+		if (packet->itemId == 0) {
 			player->inventory->clearSlot(slot);
-			if (blockedHazard) return;
 		} else {
 			ItemInstance newItem(packet->itemId, 128, packet->itemAuxValue);
 			player->inventory->replaceSlot(slot, &newItem);
@@ -1210,6 +1396,22 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, PlayerAr
     if (!player) return;
     if (rakPeer->GetMyGUID() == player->owner) return;
 
+    packet->entityId = player->entityId;
+    const bool isCreative = minecraft->isCreativeMode();
+    signed char* slots[4] = { &packet->head, &packet->torso, &packet->legs, &packet->feet };
+    for (int i = 0; i < 4; ++i) {
+        if (*slots[i] >= 0) {
+            int id = (int)(*slots[i]) + 256;
+            ItemInstance tmp(id, 1, 0);
+            if (!isAllowedItemForModeServer(id, isCreative, level)
+                || !ItemInstance::isArmorItem(&tmp)
+                || ((ArmorItem*)Item::items[id])->slot != i) {
+                LOGW("[ANTICHEAT] PlayerArmorEquipment blocked id=%d slot=%d by %s\n", id, i, player->name.c_str());
+                *slots[i] = -1;
+            }
+        }
+    }
+
     packet->fillIn(player);
     redistributePacket(packet, source);
 }
@@ -1222,13 +1424,26 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, Interact
 	if (src && entity && src->isPlayer())
 	{
 		Player* player = (Player*) src;
+		if (!(player->owner == source)) {
+			LOGW("[ANTICHEAT] Interact spoofed src=%d by guid=%s\n", packet->sourceId, source.ToString());
+			return;
+		}
+		if (src == entity) return;
+		const float maxReach = minecraft->isCreativeMode() ? 14.5f : 7.5f;
+		if (!isWithinReachServer(player, entity->x, entity->y, entity->z, maxReach)) {
+			LOGW("[ANTICHEAT] Interact out of reach target=%d by %s\n", packet->targetId, player->name.c_str());
+			return;
+		}
 		if (InteractPacket::Attack == packet->action) {
 			player->swing();
 			minecraft->gameMode->attack(player, entity);
 		}
-		if (InteractPacket::Interact == packet->action) {
+		else if (InteractPacket::Interact == packet->action) {
 			player->swing();
 			minecraft->gameMode->interact(player, entity);
+		}
+		else {
+			return;
 		}
 
 		redistributePacket(packet, source);
@@ -1250,6 +1465,10 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, AnimateP
         return;
 
     Player* player = (Player*) entity;
+    if (!(player->owner == source)) {
+        LOGW("[ANTICHEAT] Animate spoofed entity=%d by guid=%s\n", packet->entityId, source.ToString());
+        return;
+    }
 
 	switch (packet->action) {
 	case AnimatePacket::Swing:
@@ -1257,7 +1476,7 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, AnimateP
 		break;
 	default:
 		LOGW("Unknown Animate action: %d\n", packet->action);
-		break;
+		return;
 	}
 	redistributePacket(packet, source);
 }
@@ -1266,37 +1485,43 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, UseItemP
 {
 	if (!level) return;
 
-	LOGI("UseItemPacket\n");
 	Entity* entity = level->getEntity(packet->entityId);
 	if (entity && entity->isPlayer()) {
 		Player* player = (Player*) entity;
+		if (!(player->owner == source)) {
+			LOGW("[ANTICHEAT] UseItem spoofed entity=%d by guid=%s\n", packet->entityId, source.ToString());
+			return;
+		}
+		const bool isCreative = minecraft->isCreativeMode();
 		if (packet->face == 255) {
 			if (packet->item.isNull()) return;
+			if (!sanitizePacketItemServer(packet->item, isCreative, level)) {
+				LOGW("[ANTICHEAT] UseItem(air) blocked item by %s\n", player->name.c_str());
+				return;
+			}
 			// Special case: x,y,z means direction-of-action
 			player->aimDirection.set(packet->x / 32768.0f, packet->y / 32768.0f, packet->z / 32768.0f);
 			minecraft->gameMode->useItem(player, level, &packet->item);
 		}
 		else {
 			int x = packet->x, y = packet->y, z = packet->z;
-			Tile* t = Tile::tiles[level->getTile(x, y, z)];
+			if (!isValidBlockCoordServer(x, y, z) || packet->face < 0 || packet->face > 5) return;
 
+			const float maxReach = isCreative ? 14.5f : 7.5f;
+			if (!isWithinReachServer(player, x + 0.5f, y + 0.5f, z + 0.5f, maxReach)) {
+				LOGW("[ANTICHEAT] UseItem out of reach (%d,%d,%d) by %s\n", x, y, z, player->name.c_str());
+				sendAdjacentTileSyncServer(level, x, y, z, packet->face);
+				return;
+			}
+
+			Tile* t = Tile::tiles[level->getTile(x, y, z)];
 			if (t == Tile::invisible_bedrock) return;
-			if (minecraft->isCreativeMode() && !level->adventureSettings.allowCreativeHazards) {
-				int pid = packet->item.id;
-				if (pid == Item::flintAndSteel->id
-					|| pid == Tile::water->id || pid == Tile::calmWater->id
-					|| pid == Tile::lava->id || pid == Tile::calmLava->id) {
-					level->sendTileUpdated(x, y, z);
-					int ax = x, ay = y, az = z;
-					switch (packet->face) {
-						case Facing::DOWN:  ay--; break;
-						case Facing::UP:    ay++; break;
-						case Facing::NORTH: az--; break;
-						case Facing::SOUTH: az++; break;
-						case Facing::WEST:  ax--; break;
-						case Facing::EAST:  ax++; break;
-					}
-					level->sendTileUpdated(ax, ay, az);
+
+			if (!packet->item.isNull()) {
+				int origId = packet->item.id;
+				if (!sanitizePacketItemServer(packet->item, isCreative, level)) {
+					LOGW("[ANTICHEAT] UseItem blocked item=%d at (%d,%d,%d) by %s\n", origId, x, y, z, player->name.c_str());
+					sendAdjacentTileSyncServer(level, x, y, z, packet->face);
 					return;
 				}
 			}
@@ -1306,28 +1531,37 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, UseItemP
 			minecraft->gameMode->useItemOn(player, level, &packet->item, packet->x, packet->y, packet->z, packet->face,
 				Vec3(packet->clickX + packet->x, packet->clickY + packet->y, packet->clickZ + packet->z));
 		}
-		
-		//LOGW("Use Item not working! Out of synch?\n");
-
-		// Don't have to redistribute (ugg.. this will mess up), cause tileUpdated is sent
-		//redistributePacket(packet, source);
 	}
 }
 
 void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, EntityEventPacket* packet) {
 	if (!level) return;
 
-	if (Entity* e = level->getEntity(packet->entityId))
-		e->handleEntityEvent(packet->eventId);
+	Entity* e = level->getEntity(packet->entityId);
+	if (!e || !e->isPlayer()) return;
+	Player* p = (Player*)e;
+	if (!(p->owner == source)) {
+		LOGW("[ANTICHEAT] EntityEvent spoofed entity=%d event=%d by guid=%s\n", packet->entityId, (int)packet->eventId, source.ToString());
+		return;
+	}
+	if (packet->eventId != EntityEvent::USE_ITEM_COMPLETE) {
+		LOGW("[ANTICHEAT] EntityEvent blocked event=%d by %s\n", (int)packet->eventId, p->name.c_str());
+		return;
+	}
+	if (!p->isUsingItem()) return;
+	p->handleEntityEvent(packet->eventId);
 }
 
 void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, PlayerActionPacket* packet)
 {
 	if (!level) return;
-	LOGI("PlayerActionPacket\n");
 	Entity* entity = level->getEntity(packet->entityId);
 	if (entity && entity->isPlayer()) {
 		Player* player = (Player*) entity;
+		if (!(player->owner == source)) {
+			LOGW("[ANTICHEAT] PlayerAction spoofed entity=%d by guid=%s\n", packet->entityId, source.ToString());
+			return;
+		}
 		if(packet->action == PlayerActionPacket::RELEASE_USE_ITEM) {
 			minecraft->gameMode->releaseUsingItem(player);
 			return;
@@ -1342,6 +1576,25 @@ void ServerSideNetworkHandler::handle( const RakNet::RakNetGUID& source, Respawn
 {
 	if (!level) return;
 
+	Player* p = findPlayer(level, &source);
+	if (!p || packet->entityId != p->entityId) {
+		LOGW("[ANTICHEAT] Respawn spoofed entity=%d by guid=%s\n", packet->entityId, source.ToString());
+		return;
+	}
+	if (p->isAlive() && p->health > 0) {
+		LOGW("[ANTICHEAT] Respawn rejected while alive (%s, hp=%d)\n", p->name.c_str(), p->health);
+		return;
+	}
+	if (!isFiniteCoordServer(packet->x) || !isFiniteCoordServer(packet->y) || !isFiniteCoordServer(packet->z)
+		|| packet->x < 0.0f || packet->x > (float)LEVEL_WIDTH
+		|| packet->z < 0.0f || packet->z > (float)LEVEL_DEPTH
+		|| packet->y < 0.0f || packet->y > (float)LEVEL_HEIGHT + 16.0f) {
+		Pos sp = p->hasRespawnPosition() ? p->getRespawnPosition() : level->getSharedSpawnPos();
+		packet->x = (float)sp.x + 0.5f;
+		packet->y = (float)sp.y + 1.0f;
+		packet->z = (float)sp.z + 0.5f;
+	}
+
 	NetEventCallback::handle(level, source, packet );
 	redistributePacket(packet, source);
 }
@@ -1349,28 +1602,55 @@ void ServerSideNetworkHandler::handle( const RakNet::RakNetGUID& source, Respawn
 void ServerSideNetworkHandler::handle( const RakNet::RakNetGUID& source, SendInventoryPacket* packet )
 {
 	if (!level) return;
+	if (minecraft->isCreativeMode()) return;
 
 	Entity* entity = level->getEntity(packet->entityId);
 	if (entity && entity->isPlayer()) {
 		Player* p = (Player*)entity;
 		// Only the connection a player belongs to may say what they carry.
-		// The entity id in the packet is whatever the sender wrote there, and
-		// this is now the ordinary way inventories change on the server rather
-		// than a death-only message, so it has to stop being a way to rewrite
-		// somebody else's.
 		if (!(p->owner == source)) return;
+
+		const int maxInvItems = p->inventory->getContainerSize() - Inventory::MAX_SELECTION_SIZE;
+		int numItems = (int)packet->numItems;
+		if (numItems < 0) numItems = 0;
+		if (numItems > (int)packet->items.size()) numItems = (int)packet->items.size();
+		if (maxInvItems > 0 && numItems > maxInvItems) numItems = maxInvItems;
+
+		bool strippedAny = false;
+		for (int i = 0; i < numItems; ++i) {
+			ItemInstance& it = packet->items[i];
+			if (it.isNull()) continue;
+			int origId = it.id;
+			int origCount = it.count;
+			if (!sanitizePacketItemServer(it, false, level)) {
+				LOGW("[ANTICHEAT] SendInventory stripped forbidden item=%d from %s\n", origId, p->name.c_str());
+				strippedAny = true;
+			} else if (it.count != origCount) {
+				LOGW("[ANTICHEAT] SendInventory clamped item=%d count %d->%d for %s\n", origId, origCount, it.count, p->name.c_str());
+				strippedAny = true;
+			}
+		}
 
 		ItemInstance* prevHeld = p->inventory->getSelected();
 		int prevHeldId = prevHeld ? prevHeld->id : 0;
 		int prevHeldAux = prevHeld ? prevHeld->getAuxValue() : 0;
 
-		p->inventory->replace(packet->items, packet->numItems);
+		p->inventory->replace(packet->items, numItems);
 
-		// Armor rode along in this packet from the start; only the drop-out
-		// path ever looked at it. Keep it, so the save file knows.
+		// Armor rode along in this packet from the start; validate each slot.
 		for (int i = 0; i < SendInventoryPacket::NumArmorItems; ++i) {
 			if (packet->numItems + i >= (int)packet->items.size()) break;
 			ItemInstance& item = packet->items[packet->numItems + i];
+			if (!item.isNull()) {
+				int origId = item.id;
+				if (!sanitizePacketItemServer(item, false, level)
+					|| !ItemInstance::isArmorItem(&item)
+					|| ((ArmorItem*)Item::items[item.id])->slot != i) {
+					LOGW("[ANTICHEAT] SendInventory stripped invalid armor id=%d slot=%d from %s\n", origId, i, p->name.c_str());
+					item.setNull();
+					strippedAny = true;
+				}
+			}
 			p->setArmor(i, item.isNull()? NULL : &item);
 		}
 
@@ -1398,8 +1678,15 @@ void ServerSideNetworkHandler::handle( const RakNet::RakNetGUID& source, SendInv
 
 		ItemInstance* nowHeld = p->inventory->getSelected();
 		LOGI("[INV] %s items=%d extra=%d sel=%d held=%d(aux=%d)\n",
-			p->name.c_str(), (int)packet->numItems, (int)packet->extra,
+			p->name.c_str(), numItems, (int)packet->extra,
 			p->inventory->selected, nowHeld ? nowHeld->id : 0, nowHeld ? nowHeld->getAuxValue() : 0);
+
+		if (strippedAny && (packet->extra & SendInventoryPacket::ExtraDrop) == 0) {
+			SendInventoryPacket syncBack(p, false);
+			RakNet::BitStream bs;
+			syncBack.write(&bs);
+			rakPeer->Send(&bs, HIGH_PRIORITY, RELIABLE_ORDERED, 0, source, false);
+		}
 
 		if ((packet->extra & SendInventoryPacket::ExtraDrop) != 0) {
 			p->inventory->dropAll(false);
@@ -1411,11 +1698,31 @@ void ServerSideNetworkHandler::handle( const RakNet::RakNetGUID& source, SendInv
 void ServerSideNetworkHandler::handle( const RakNet::RakNetGUID& source, DropItemPacket* packet )
 {
 	if (!level) return;
+	if (minecraft->isCreativeMode()) return;
 
 	Entity* entity = level->getEntity(packet->entityId);
 	if (entity && entity->isPlayer()) {
 		Player* p = (Player*)entity;
-		p->drop(new ItemInstance(packet->item), packet->dropType != 0);
+		if (!(p->owner == source)) {
+			LOGW("[ANTICHEAT] DropItem spoofed entity=%d by guid=%s\n", packet->entityId, source.ToString());
+			return;
+		}
+		ItemInstance dropItem = packet->item;
+		if (dropItem.isNull() || dropItem.count <= 0) return;
+		int origId = dropItem.id;
+		if (!sanitizePacketItemServer(dropItem, false, level) || dropItem.isNull()) {
+			LOGW("[ANTICHEAT] DropItem blocked item=%d by %s\n", origId, p->name.c_str());
+			return;
+		}
+		// Allow drop if player carries it (inventory/armor), has a container open (furnace overflow),
+		// or has a completely full inventory (crafting/pickup overflow).
+		if (!playerCarriesItemServer(p, dropItem.id)
+			&& p->containerMenu == NULL
+			&& p->inventory->getNumEmptySlots() > 0) {
+			LOGW("[ANTICHEAT] DropItem rejected unowned item=%d count=%d by %s\n", dropItem.id, dropItem.count, p->name.c_str());
+			return;
+		}
+		p->drop(new ItemInstance(dropItem), packet->dropType != 0);
 	}
 }
 
@@ -1444,31 +1751,46 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, Containe
 		LOGW("Wrong container id: %d vs %d\n", p->containerMenu->containerId, packet->containerId);
 		return;
 	}
-	
-	if (ContainerType::FURNACE == p->containerMenu->containerType) {
-		//LOGI("Server:Setting slot %d: %s\n", packet->slot, packet->item.toString().c_str());
-		p->containerMenu->setSlot(packet->slot, &packet->item);
-		//p->containerMenu->setSlot(packet->slot, packet->item.isNull()? NULL : &packet->item);
+
+	const int numSlots = (int)p->containerMenu->getItems().size();
+	if (packet->slot < 0 || packet->slot >= numSlots) {
+		LOGW("[ANTICHEAT] ContainerSetSlot out-of-bounds slot=%d (max=%d) by %s\n", packet->slot, numSlots, p->name.c_str());
+		return;
 	}
-	if (ContainerType::CONTAINER == p->containerMenu->containerType) {
-		//LOGI("Server:Setting slot %d: %s\n", packet->slot, packet->item.toString().c_str());
-		p->containerMenu->setSlot(packet->slot, &packet->item);
-		//p->containerMenu->setSlot(packet->slot, packet->item.isNull()? NULL : &packet->item);
+
+	ItemInstance item = packet->item;
+	const bool isCreative = minecraft->isCreativeMode();
+	if (!item.isNull()) {
+		int origId = item.id;
+		if (!sanitizePacketItemServer(item, isCreative, level)) {
+			LOGW("[ANTICHEAT] ContainerSetSlot blocked item=%d slot=%d by %s\n", origId, packet->slot, p->name.c_str());
+			return;
+		}
+	}
+
+	if (ContainerType::FURNACE == p->containerMenu->containerType
+		|| ContainerType::CONTAINER == p->containerMenu->containerType) {
+		p->containerMenu->setSlot(packet->slot, &item);
 	}
 }
 
 void ServerSideNetworkHandler::handle( const RakNet::RakNetGUID& source, SetHealthPacket* packet )
 {
+	if (!level) return;
+
 	for (unsigned int i = 0; i < level->players.size(); ++i) {
 		Player* p = level->players[i];
 		if (p->owner == source) {
 			if (packet->health <= -32) {
 				int diff = packet->health - SetHealthPacket::HEALTH_MODIFY_OFFSET;
 				if (diff > 0) {
+					if (diff > 100) diff = 100;
 					p->fallDistance = (float)(diff + 3);
 					p->hurt(NULL, diff);
 				}
-				else if (diff < 0) p->heal(-diff);
+				else if (diff < 0) {
+					LOGW("[ANTICHEAT] SetHealth client heal diff=%d rejected for %s\n", diff, p->name.c_str());
+				}
 			}
 			break;
 		}
@@ -1476,18 +1798,30 @@ void ServerSideNetworkHandler::handle( const RakNet::RakNetGUID& source, SetHeal
 }
 
 void ServerSideNetworkHandler::handle( const RakNet::RakNetGUID& source, SignUpdatePacket* packet ) {
-	redistributePacket(packet, source);
 	if (!level)
 		return;
+
+	Player* player = getPlayer(source);
+	if (!player) return;
+
+	if (!isValidBlockCoordServer(packet->x, packet->y, packet->z)) return;
+	const float maxReach = minecraft->isCreativeMode() ? 16.0f : 10.0f;
+	if (!isWithinReachServer(player, packet->x + 0.5f, packet->y + 0.5f, packet->z + 0.5f, maxReach)) {
+		LOGW("[ANTICHEAT] SignUpdate out of reach (%d,%d,%d) by %s\n", packet->x, packet->y, packet->z, player->name.c_str());
+		return;
+	}
 
 	TileEntity* te = level->getTileEntity(packet->x, packet->y, packet->z);
 	if (TileEntity::isType(te, TileEntityType::Sign)) {
 		SignTileEntity* ste = (SignTileEntity*) te;
 		if (ste->isEditable()) {
 			for (int i = 0; i < SignTileEntity::NUM_LINES; i++) {
+				if (packet->lines[i].length() > SignTileEntity::MAX_LINE_LENGTH)
+					packet->lines[i].resize(SignTileEntity::MAX_LINE_LENGTH);
 				ste->messages[i] = packet->lines[i];
 			}
-			//ste->setChanged();
+			ste->setEditable(false);
+			redistributePacket(packet, source);
 		}
 	}
 }
