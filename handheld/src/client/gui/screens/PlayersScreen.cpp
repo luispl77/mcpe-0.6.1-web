@@ -314,6 +314,26 @@ int PlayersScreen::fieldHitAt(int x, int y)
 	return Screen::fieldHitAt(x, y);
 }
 
+bool PlayersScreen::focusFieldAt(int x, int y)
+{
+	if (_activeTab == 1 && !_accountName.empty()) {
+		if (tChatInput.isInside(x, y) ||
+		    (bMention.visible && bMention.active &&
+		     x >= bMention.x && y >= bMention.y &&
+		     x < bMention.x + bMention.width && y < bMention.y + bMention.height)) {
+			tChatInput.focused = true;
+			return true;
+		}
+	}
+	return Screen::focusFieldAt(x, y);
+}
+
+void PlayersScreen::setMobileInputText(const std::string& text)
+{
+	Screen::setMobileInputText(text);
+	updateMentionChips();
+}
+
 bool PlayersScreen::isIndexValid(int index)
 {
 	return playersList && index >= 0 && index < playersList->getNumberOfItems();

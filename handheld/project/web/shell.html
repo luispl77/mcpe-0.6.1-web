@@ -480,6 +480,7 @@
       canvas.style.width = w + 'px';
       canvas.style.height = h + 'px';
       if (window.mcpeUpdateExitBtn) window.mcpeUpdateExitBtn();
+      if (window.mcpeKeyboard && window.mcpeKeyboard.reposition) window.mcpeKeyboard.reposition();
     }
     window.fitCanvas = fitCanvas;
 
@@ -1089,14 +1090,13 @@
     form.action = 'javascript:void(0)';
     form.setAttribute('autocomplete', 'off');
     form.style.cssText =
-      'position:fixed;top:0;left:0;width:1px;height:1px;margin:0;padding:0;' +
-      'opacity:0;pointer-events:none;overflow:hidden;';
+      'position:fixed;top:0;left:0;width:0;height:0;margin:0;padding:0;' +
+      'pointer-events:none;z-index:20;';
 
     var input = document.createElement('input');
-    // type="search" suppresses Android Chrome's autofill accessory bar
-    // (password/card/address icons) that otherwise eats ~44px in landscape.
-    input.type = 'search';
-    input.name = 'q_' + Math.random().toString(36).slice(2);
+    input.id = 'mcpeMobileInput';
+    input.type = 'text';
+    input.name = 'mcpe_chat_' + Math.random().toString(36).slice(2);
     input.setAttribute('inputmode', 'text');
     input.setAttribute('enterkeyhint', 'send');
     input.setAttribute('autocomplete', 'off');
@@ -1104,8 +1104,17 @@
     input.setAttribute('autocapitalize', 'sentences');
     input.setAttribute('aria-autocomplete', 'none');
     input.spellcheck = false;
+    // Real-sized, non-zero-opacity box placed directly over the focused TextBox
+    // inside the visible viewport (with transparent text/bg/caret so only the
+    // game's crisp 0.6.1 pixel font shows). Avoids Android Chrome / Gboard's
+    // InputConnection drops on 1px/opacity:0/type="search" inputs and avoids any
+    // sentinel character hacks.
     input.style.cssText =
-      'width:1px;height:1px;padding:0;border:0;font-size:16px;opacity:0;';
+      'position:fixed;left:-9999px;top:0;width:240px;height:36px;' +
+      'padding:0;margin:0;border:0;outline:none;box-shadow:none;' +
+      'background:transparent;color:transparent;caret-color:transparent;' +
+      '-webkit-text-fill-color:transparent;text-shadow:none;' +
+      'font-size:16px;line-height:36px;opacity:0.01;pointer-events:none;';
     form.appendChild(input);
     document.body.appendChild(form);
 
@@ -1113,18 +1122,10 @@
       return (window.mcpeReady && window.Module && Module[name]) ? Module[name] : null;
     }
 
-    /* Zero-Width Space (U+200B) sentinel mirror buffer:
-     * Keeps a non-ASCII invisible sentinel so Android Gboard ALWAYS has a real
-     * character to delete on Backspace (even on empty sign lines), NEVER treats
-     * it as a space/word boundary, and NEVER leaks it into sanitizeAscii() even
-     * if Android Chrome places the caret at index 0. Crucially, we NEVER rewrite
-     * input.value during normal typing so Gboard's InputConnection stays intact. */
-    var SENTINEL = '\u200B';
-    var lastSent = '';
-    var hasSentinel = true;
     var isComposing = false;
     var enterSentAt = 0;
     var bsHandledAt = 0;
+    var lastGameText = '';
 
     function setCaretEnd() {
       try {
@@ -1155,6 +1156,43 @@
       input.setAttribute('enterkeyhint', mode === 2 ? 'next' : (mode === 3 ? 'done' : 'send'));
       // Form fields (seeds, usernames, passwords) should not auto-capitalize.
       input.setAttribute('autocapitalize', (mode === 1 || mode === 2) ? 'sentences' : 'off');
+      var maxLen = getMaxLen();
+      if (maxLen > 0) input.setAttribute('maxlength', String(maxLen));
+      else input.removeAttribute('maxlength');
+    }
+
+    function positionInput(force) {
+      if (!force && document.activeElement !== input) {
+        input.style.left = '-9999px';
+        return;
+      }
+      var rectFn = wasm('_mcpe_input_rect');
+      var placed = false;
+      if (rectFn && canvas && window.Module && Module.UTF8ToString) {
+        var ptr = rectFn();
+        var s = ptr ? Module.UTF8ToString(ptr) : '';
+        if (s) {
+          var parts = s.split(',');
+          if (parts.length === 4) {
+            var cr = canvas.getBoundingClientRect();
+            var x = cr.left + (parseFloat(parts[0]) || 0);
+            var y = cr.top + (parseFloat(parts[1]) || 0);
+            var w = Math.max(120, parseFloat(parts[2]) || 0);
+            var h = Math.max(28, parseFloat(parts[3]) || 0);
+            input.style.left = Math.round(x) + 'px';
+            input.style.top = Math.round(y) + 'px';
+            input.style.width = Math.round(w) + 'px';
+            input.style.height = Math.round(h) + 'px';
+            placed = true;
+          }
+        }
+      }
+      if (!placed) {
+        input.style.left = '8px';
+        input.style.top = '8px';
+        input.style.width = '240px';
+        input.style.height = '36px';
+      }
     }
 
     function sanitizeAscii(s) {
@@ -1168,68 +1206,47 @@
       return out;
     }
 
-    function resetBufferTo(text) {
-      var clean = sanitizeAscii(text || '');
+    function setGameText(clean) {
+      var fn = wasm('_mcpe_set_input_text');
+      if (!fn || !window.Module || !Module._malloc || !Module._free || !Module.stringToUTF8 || !Module.lengthBytesUTF8) {
+        return;
+      }
+      var bytes = Module.lengthBytesUTF8(clean) + 1;
+      var ptr = Module._malloc(bytes);
+      if (!ptr) return;
+      Module.stringToUTF8(clean, ptr, bytes);
+      fn(ptr);
+      Module._free(ptr);
+      lastGameText = clean;
+    }
+
+    function resetFromGame() {
+      var clean = sanitizeAscii(getGameText());
       var maxLen = getMaxLen();
       if (maxLen > 0 && clean.length > maxLen) clean = clean.slice(0, maxLen);
-      lastSent = clean;
-      hasSentinel = true;
-      var desired = SENTINEL + clean;
-      if (input.value !== desired) input.value = desired;
+      lastGameText = clean;
+      isComposing = false;
+      if (input.value !== clean) input.value = clean;
       setCaretEnd();
     }
 
-    function syncInputValue() {
-      var feed = wasm('_mcpe_feed_text');
-      var now = input.value;
-
-      // Whole buffer cleared (either sentinel deleted on empty line, or last char deleted).
-      if (now.length === 0) {
-        if (feed) {
-          if (lastSent.length > 0) {
-            for (var d = 0; d < lastSent.length; d++) feed(8);
-          } else if (hasSentinel) {
-            feed(8);
-          }
-        }
-        lastSent = '';
-        if (!isComposing) {
-          hasSentinel = true;
-          input.value = SENTINEL;
-          setCaretEnd();
-        } else {
-          hasSentinel = false;
-        }
-        return;
-      }
-
-      var nowHasSentinel = (now.indexOf(SENTINEL) >= 0);
-      var clean = sanitizeAscii(now.replace(/\u200B/g, ''));
+    function syncToGame() {
+      var clean = sanitizeAscii(input.value);
       var maxLen = getMaxLen();
-      var clamped = (maxLen > 0 && clean.length > maxLen) ? clean.slice(0, maxLen) : clean;
+      if (maxLen > 0 && clean.length > maxLen) clean = clean.slice(0, maxLen);
+      setGameText(clean);
+      // NEVER rewrite input.value or move selection here: let Android Chrome
+      // and Gboard own the DOM <input> completely during typing/composition.
+    }
 
-      if (clamped !== lastSent) {
-        var common = 0;
-        var minLen = Math.min(lastSent.length, clamped.length);
-        while (common < minLen && lastSent.charCodeAt(common) === clamped.charCodeAt(common)) {
-          common++;
-        }
-        // Emit backspaces & chars on the SAME _inputText FIFO stream.
-        if (feed) {
-          for (var i = common; i < lastSent.length; i++) feed(8);
-          for (var j = common; j < clamped.length; j++) feed(clamped.charCodeAt(j));
-        }
-        lastSent = clamped;
-      }
-
-      // Only touch input.value when strictly required (past maxLen cap when not composing).
-      // Never rewrite during ordinary typing so Android Gboard's InputConnection never desyncs.
-      if (!isComposing && maxLen > 0 && clean.length > maxLen) {
-        input.value = SENTINEL + clamped;
-        setCaretEnd();
-        hasSentinel = true;
-      } else {
-        hasSentinel = nowHasSentinel;
+    function handleEmptyBackspace() {
+      var t = Date.now();
+      if (t - bsHandledAt < 40) return;
+      bsHandledAt = t;
+      var fn = wasm('_mcpe_backspace_empty');
+      if (fn) {
+        fn();
+        if (document.activeElement === input) resetFromGame();
       }
     }
 
@@ -1238,28 +1255,33 @@
       if (t - enterSentAt < 60) return;
       enterSentAt = t;
       isComposing = false;
-      syncInputValue();
-      var feed = wasm('_mcpe_feed_text');
-      if (feed) feed(13);
-      resetBufferTo('');
+      syncToGame();
+      var submit = wasm('_mcpe_submit_input');
+      if (submit) {
+        submit();
+      } else {
+        var feed = wasm('_mcpe_feed_text');
+        if (feed) feed(13);
+      }
+      if (document.activeElement === input) {
+        updateInputHints();
+        resetFromGame();
+      }
     }
 
     input.addEventListener('compositionstart', function () { isComposing = true; });
-    input.addEventListener('input', syncInputValue);
+    input.addEventListener('input', syncToGame);
     input.addEventListener('compositionend', function () {
       isComposing = false;
-      syncInputValue();
+      syncToGame();
     });
 
     input.addEventListener('beforeinput', function (e) {
-      var feed = wasm('_mcpe_feed_text');
-      if (!feed) return;
       if (e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph') {
         e.preventDefault();
         sendEnter();
       } else if (e.inputType === 'deleteContentBackward' && input.value.length === 0) {
-        bsHandledAt = Date.now();
-        feed(8);
+        handleEmptyBackspace();
       }
     });
 
@@ -1269,16 +1291,11 @@
     });
 
     input.addEventListener('keydown', function (e) {
-      var feed = wasm('_mcpe_feed_text');
-      if (!feed) return;
       if (e.key === 'Enter' || e.keyCode === 13) {
         e.preventDefault();
         sendEnter();
       } else if ((e.key === 'Backspace' || e.keyCode === 8) && input.value === '') {
-        if (Date.now() - bsHandledAt > 40) {
-          bsHandledAt = Date.now();
-          feed(8);
-        }
+        handleEmptyBackspace();
       }
     });
 
@@ -1290,33 +1307,48 @@
       isOpen: function () {
         return document.activeElement === input;
       },
+      reposition: function () {
+        if (document.activeElement === input) positionInput();
+      },
       show: function (fromGame) {
         if (!window.mcpeTouch) return;
         updateInputHints();
         if (document.activeElement !== input) {
           isComposing = false;
-          resetBufferTo(getGameText());
+          resetFromGame();
+          positionInput(true);
           try { input.focus({ preventScroll: true }); }
           catch (err) { input.focus(); }
           setCaretEnd();
-          setTimeout(function () {
-            if (document.activeElement === input && !isComposing) setCaretEnd();
-          }, 0);
-        } else if (fromGame && !isComposing) {
-          var serverText = getGameText();
-          if (serverText !== lastSent) resetBufferTo(serverText);
+        } else if (!fromGame) {
+          // User tapped the input bar again (e.g. after dismissing keyboard
+          // with Android Back). Re-focus without clobbering active text.
+          positionInput(true);
+          try { input.focus({ preventScroll: true }); }
+          catch (err) { input.focus(); }
+        } else {
+          positionInput(true);
+          var serverText = sanitizeAscii(getGameText());
+          if (serverText !== lastGameText) resetFromGame();
         }
         if (window.mcpeUpdateExitBtn) window.mcpeUpdateExitBtn();
       },
       sync: function () {
         if (!window.mcpeTouch) return;
         updateInputHints();
-        if (document.activeElement !== input || isComposing) return;
-        var serverText = getGameText();
-        if (serverText !== lastSent) resetBufferTo(serverText);
+        if (document.activeElement !== input) return;
+        positionInput();
+        // Always honor explicit game-side mutations (Send clear, @ button,
+        // mention chip completion, sign line switch), even if Gboard is
+        // mid-composition -- otherwise stale text remains in <input>.
+        var serverText = sanitizeAscii(getGameText());
+        if (serverText !== lastGameText || sanitizeAscii(input.value) !== serverText) {
+          resetFromGame();
+        }
       },
       hide: function () {
         isComposing = false;
+        input.style.left = '-9999px';
         if (document.activeElement === input) {
           input.blur();
           if (canvas) canvas.focus();

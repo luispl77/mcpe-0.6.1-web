@@ -200,6 +200,45 @@ extern "C" EMSCRIPTEN_KEEPALIVE const char* mcpe_input_text()
 	return buf.c_str();
 }
 
+extern "C" EMSCRIPTEN_KEEPALIVE void mcpe_set_input_text(const char* utf8)
+{
+	if (!g_state.app || !g_state.app->screen)
+		return;
+	g_state.app->screen->setMobileInputText(utf8 ? std::string(utf8) : std::string());
+}
+
+extern "C" EMSCRIPTEN_KEEPALIVE void mcpe_submit_input()
+{
+	if (!g_state.app || !g_state.app->screen)
+		return;
+	g_state.app->screen->submitMobileInput();
+}
+
+extern "C" EMSCRIPTEN_KEEPALIVE void mcpe_backspace_empty()
+{
+	if (!g_state.app || !g_state.app->screen)
+		return;
+	g_state.app->screen->mobileBackspaceEmpty();
+}
+
+extern "C" EMSCRIPTEN_KEEPALIVE const char* mcpe_input_rect()
+{
+	static char buf[64];
+	buf[0] = '\0';
+	if (!g_state.app || !g_state.app->screen)
+		return buf;
+	int gx = 0, gy = 0, gw = 0, gh = 0;
+	if (!g_state.app->screen->getMobileInputRect(gx, gy, gw, gh))
+		return buf;
+	const int sw = g_state.app->screen->width;
+	const int sh = g_state.app->screen->height;
+	const float sx = (sw > 0) ? ((float)g_state.windowWidth / (float)sw) : 1.0f;
+	const float sy = (sh > 0) ? ((float)g_state.windowHeight / (float)sh) : 1.0f;
+	snprintf(buf, sizeof(buf), "%d,%d,%d,%d",
+	         (int)(gx * sx), (int)(gy * sy), (int)(gw * sx), (int)(gh * sy));
+	return buf;
+}
+
 extern "C" EMSCRIPTEN_KEEPALIVE int mcpe_chat_icon_at(int cssX, int cssY)
 {
 	if (!g_state.app || g_state.app->screen || !g_state.app->inputHolder)

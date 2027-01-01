@@ -87,6 +87,8 @@ public:
 	virtual bool isChatScreen() { return _activeTab == 1; }
 	virtual bool isCompactKeyboardScreen() { return _activeTab == 1; }
 	virtual int fieldHitAt(int x, int y);
+	virtual bool focusFieldAt(int x, int y);
+	virtual void setMobileInputText(const std::string& text);
 
 private:
 	void setTab(int tab);

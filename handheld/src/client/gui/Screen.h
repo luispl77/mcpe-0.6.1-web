@@ -66,10 +66,14 @@ public:
 	bool buttonAt(int x, int y);
 	bool hasFocusedTextBox();
 	virtual int fieldHitAt(int x, int y);
-	bool focusFieldAt(int x, int y);
+	virtual bool focusFieldAt(int x, int y);
 	virtual int getMobileInputMode();
 	virtual int getMobileInputMaxLength();
 	virtual std::string getMobileInputText();
+	virtual void setMobileInputText(const std::string& text);
+	virtual void submitMobileInput();
+	virtual void mobileBackspaceEmpty();
+	virtual bool getMobileInputRect(int& x, int& y, int& w, int& h);
 protected:
 	void updateTabButtonSelection();
 

@@ -100,6 +100,42 @@ std::string TextEditScreen::getMobileInputText() {
 	return sign->messages[line];
 }
 
+void TextEditScreen::setMobileInputText(const std::string& text) {
+	if (!sign || line < 0 || line >= SignTileEntity::NUM_LINES)
+		return;
+	std::string clean;
+	for (unsigned int i = 0; i < text.size() && clean.size() < SignTileEntity::MAX_LINE_LENGTH; ++i) {
+		const unsigned char c = (unsigned char)text[i];
+		if (c >= 32 && c < 127)
+			clean += (char)c;
+	}
+	sign->messages[line] = clean;
+}
+
+void TextEditScreen::submitMobileInput() {
+	if (!sign) return;
+	line = (line + 1) % SignTileEntity::NUM_LINES;
+}
+
+void TextEditScreen::mobileBackspaceEmpty() {
+	if (!sign) return;
+	if (sign->messages[line].empty() && line > 0) {
+		line--;
+	}
+}
+
+bool TextEditScreen::getMobileInputRect(int& x, int& y, int& w, int& h) {
+	if (!minecraft) return false;
+	float scale = 1.0f, topY = 5.0f;
+	getSignLayout(scale, topY);
+	const float inv = Gui::InvGuiScale;
+	x = (int)((minecraft->width * 0.5f - 32.0f * scale) * inv);
+	y = (int)(topY * inv);
+	w = (int)((64.0f * scale) * inv);
+	h = (int)((32.0f * scale) * inv);
+	return true;
+}
+
 bool TextEditScreen::handleBackEvent( bool isDown ) {
 	finishEditing();
 	minecraft->setScreen(NULL);

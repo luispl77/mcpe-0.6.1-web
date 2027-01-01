@@ -23,6 +23,8 @@ public:
 	virtual bool isChatScreen() { return true; }
 	virtual bool renderGameBehind() { return true; }
 	virtual int fieldHitAt(int x, int y);
+	virtual bool focusFieldAt(int x, int y);
+	virtual void setMobileInputText(const std::string& text);
 
 protected:
 	virtual void buttonClicked(Button* button);

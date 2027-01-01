@@ -30,6 +30,10 @@ public:
 	virtual int getMobileInputMode() { return 2; }
 	virtual int getMobileInputMaxLength();
 	virtual std::string getMobileInputText();
+	virtual void setMobileInputText(const std::string& text);
+	virtual void submitMobileInput();
+	virtual void mobileBackspaceEmpty();
+	virtual bool getMobileInputRect(int& x, int& y, int& w, int& h);
 	void setupPositions();
 	void buttonClicked(Button* button);
 protected:

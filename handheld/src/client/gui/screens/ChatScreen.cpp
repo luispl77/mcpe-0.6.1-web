@@ -101,6 +101,23 @@ int ChatScreen::fieldHitAt(int x, int y)
 	return Screen::fieldHitAt(x, y);
 }
 
+bool ChatScreen::focusFieldAt(int x, int y)
+{
+	if (tInput.isInside(x, y) ||
+	    (x >= bMention.x && y >= bMention.y &&
+	     x < bMention.x + bMention.width && y < bMention.y + bMention.height)) {
+		tInput.focused = true;
+		return true;
+	}
+	return Screen::focusFieldAt(x, y);
+}
+
+void ChatScreen::setMobileInputText(const std::string& text)
+{
+	Screen::setMobileInputText(text);
+	updateMentionChips();
+}
+
 void ChatScreen::updateMentionChips()
 {
 	_mentionChips.clear();

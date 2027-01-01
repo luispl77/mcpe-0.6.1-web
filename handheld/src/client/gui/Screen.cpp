@@ -91,6 +91,39 @@ std::string Screen::getMobileInputText()
 	return tb ? tb->text : std::string();
 }
 
+void Screen::setMobileInputText( const std::string& text )
+{
+	TextBox* tb = focusedTextBox();
+	if (!tb) return;
+	std::string clean;
+	for (unsigned int i = 0; i < text.size() && clean.size() < tb->maxLength; ++i) {
+		const unsigned char c = (unsigned char)text[i];
+		if (c >= 32 && c < 127)
+			clean += (char)c;
+	}
+	tb->text = clean;
+}
+
+void Screen::submitMobileInput()
+{
+	keyPressed(Keyboard::KEY_RETURN);
+}
+
+void Screen::mobileBackspaceEmpty()
+{
+}
+
+bool Screen::getMobileInputRect( int& x, int& y, int& w, int& h )
+{
+	TextBox* tb = focusedTextBox();
+	if (!tb) return false;
+	x = tb->x;
+	y = tb->y;
+	w = tb->w;
+	h = tb->h;
+	return true;
+}
+
 TextBox* Screen::focusedTextBox()
 {
 	for (unsigned int i = 0; i < textBoxes.size(); ++i)
