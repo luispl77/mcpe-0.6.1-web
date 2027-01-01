@@ -17,6 +17,7 @@ public:
 	virtual ~ReconnectScreen();
 
 	virtual void init();
+	virtual void setupPositions();
 	virtual void tick();
 	virtual void render(int xm, int ym, float a);
 	virtual void buttonClicked(Button* button);

@@ -38,13 +38,8 @@ ReconnectScreen::~ReconnectScreen()
 
 void ReconnectScreen::init()
 {
-	if (minecraft->useTouchscreen()) {
-		_retryBtn  = new Touch::TButton(2, "Reconnect");
-		_cancelBtn = new Touch::TButton(1, "Cancel");
-	} else {
-		_retryBtn  = new Button(2, "Reconnect");
-		_cancelBtn = new Button(1, "Cancel");
-	}
+	_retryBtn  = new Touch::TButton(2, "Reconnect");
+	_cancelBtn = new Touch::TButton(1, "Cancel");
 
 	buttons.push_back(_retryBtn);
 	buttons.push_back(_cancelBtn);
@@ -55,6 +50,11 @@ void ReconnectScreen::init()
 #if defined(MC_WASM)
 	mcpeNetReopen();
 #endif
+	layoutButtons();
+}
+
+void ReconnectScreen::setupPositions()
+{
 	layoutButtons();
 }
 

@@ -26,39 +26,35 @@ public:
 	void init() {
 		bool canRetry = _allowRetry && minecraft->hasLastServer();
 		if (canRetry) {
-			if (minecraft->useTouchscreen()) {
-				_retry = new Touch::TButton(2, "Reconnect");
-				_back  = new Touch::TButton(1, "Main Menu");
-			} else {
-				_retry = new Button(2, "Reconnect");
-				_back  = new Button(1, "Main Menu");
-			}
+			_retry = new Touch::TButton(2, "Reconnect");
+			_back  = new Touch::TButton(1, "Main Menu");
 			buttons.push_back(_retry);
 			buttons.push_back(_back);
 			tabButtons.push_back(_retry);
 			tabButtons.push_back(_back);
+		} else {
+			_back = new Touch::TButton(1, "Ok");
+			buttons.push_back(_back);
+			tabButtons.push_back(_back);
+		}
+		setupPositions();
+	}
 
+	void setupPositions() {
+		if (_retry && _back) {
 			int btnW = 108;
 			int gap = 10;
 			int startX = (width - (btnW * 2 + gap)) / 2;
 			_retry->width = btnW;
 			_retry->x = startX;
-			_retry->y = height / 2 + 4;
+			_retry->y = height / 2 + 8;
 			_back->width = btnW;
 			_back->x = startX + btnW + gap;
-			_back->y = height / 2 + 4;
-		} else {
-			if (minecraft->useTouchscreen())
-				_back = new Touch::TButton(1, "Ok");
-			else
-				_back = new Button(1, "Ok");
-
-			buttons.push_back(_back);
-			tabButtons.push_back(_back);
-
+			_back->y = height / 2 + 8;
+		} else if (_back) {
 			_back->width = 128;
 			_back->x = (width - _back->width) / 2;
-			_back->y = height / 2 + 4;
+			_back->y = height / 2 + 8;
 		}
 	}
 

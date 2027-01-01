@@ -197,16 +197,17 @@ void OptionsScreen::syncSkinSelection() {
 
 	for (int i = 0; i < (int)skinPresetButtons.size(); ++i) {
 		skinPresetButtons[i]->visible = showSkin;
+		skinPresetButtons[i]->active = showSkin;
 		skinPresetButtons[i]->selected = (cur == kSkinPresets[i].id);
 	}
 	if (btnSkinCustom) {
 		btnSkinCustom->visible = showSkin;
-		btnSkinCustom->active = hasCust;
+		btnSkinCustom->active = showSkin && hasCust;
 		btnSkinCustom->selected = (cur == "custom");
 	}
 	if (btnSkinUpload) {
 		btnSkinUpload->visible = showSkin;
-		btnSkinUpload->active = true;
+		btnSkinUpload->active = showSkin;
 	}
 }
 
@@ -336,18 +337,18 @@ void OptionsScreen::buttonClicked( Button* button ) {
 	} else if(button->id >= 2 && button->id < 2 + (int)categoryButtons.size()) {
 		int categoryButton = button->id - categoryButtons[0]->id;
 		selectCategory(categoryButton);
-	} else if(button->id >= kSkinBtnBaseId && button->id < kSkinBtnBaseId + kSkinPresetCount) {
+	} else if(selectedCategory == 3 && button->id >= kSkinBtnBaseId && button->id < kSkinBtnBaseId + kSkinPresetCount) {
 		int idx = button->id - kSkinBtnBaseId;
 		if (minecraft->platform()) {
 			minecraft->platform()->selectSkin(kSkinPresets[idx].id);
 			syncSkinSelection();
 		}
-	} else if(button->id == kSkinCustomBtnId) {
+	} else if(selectedCategory == 3 && button->id == kSkinCustomBtnId) {
 		if (minecraft->platform() && minecraft->platform()->hasCustomSkin()) {
 			minecraft->platform()->selectSkin("custom");
 			syncSkinSelection();
 		}
-	} else if(button->id == kSkinUploadBtnId) {
+	} else if(selectedCategory == 3 && button->id == kSkinUploadBtnId) {
 		if (minecraft->platform()) {
 			minecraft->platform()->uploadCustomSkin();
 		}
