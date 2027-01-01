@@ -175,8 +175,7 @@ void StartMenuScreen::init()
 		if (minecraft->platform()->hasAccounts()) {
 			std::string acc = minecraft->platform()->accountName();
 			if (!acc.empty()) {
-				bool isOwner = (acc == "luis" || acc == "Luis" || acc == "LUIS");
-				signedInAs = isOwner ? ("Signed in as " + acc + " [Owner]") : ("Signed in as " + acc);
+				signedInAs = "Signed in as " + acc;
 			}
 		}
 	}
@@ -435,8 +434,19 @@ void StartMenuScreen::render( int xm, int ym, float a )
 
 		drawString(font, version, versionPosX, (int)(y+h)+2, /*50,*/ 0xffcccccc);//0x666666);
 		if (!signedInAs.empty()) {
-			bool isOwner = (signedInAs.find("[Owner]") != std::string::npos);
-			drawString(font, signedInAs, 4, height - 10, isOwner ? 0xffffd24d : 0xffcccccc);
+			const std::string pfx = "Signed in as ";
+			if (signedInAs.size() > pfx.size() && signedInAs.compare(0, pfx.size(), pfx) == 0) {
+				std::string acc = signedInAs.substr(pfx.size());
+				bool isLuis = (acc == "luis" || acc == "Luis" || acc == "LUIS");
+				if (isLuis) {
+					drawString(font, pfx, 4, height - 10, 0xffcccccc);
+					drawString(font, acc, 4 + font->width(pfx), height - 10, 0xffffe040);
+				} else {
+					drawString(font, signedInAs, 4, height - 10, 0xffcccccc);
+				}
+			} else {
+				drawString(font, signedInAs, 4, height - 10, 0xffcccccc);
+			}
 		}
 		drawString(font, copyright, copyrightPosX, height - 10, 0xffffff);
 		//patch->draw(t, 0, 20);

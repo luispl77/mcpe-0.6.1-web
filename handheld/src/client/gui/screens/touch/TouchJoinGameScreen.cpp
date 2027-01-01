@@ -80,19 +80,17 @@ void AvailableGamesList::renderItem( int i, int x, int y, int h, Tesselator& t )
 		int pw = minecraft->font->width(ptext);
 		drawString(minecraft->font, ptext, (int)x1 - 24 - pw, y + 6, pcolor);
 
-		std::string otext;
-		unsigned int ocolor = 0xffaaaaaa;
 		bool ownerIsLuis = (s.owner == "luis" || s.owner == "Luis" || s.owner == "LUIS");
-		if (s.isMine) {
-			otext = (ownerIsLuis || s.owner.empty()) ? "Yours" : ("Admin (" + s.owner + ")");
-			ocolor = 0xffffdd44;
-		} else if (!s.owner.empty()) {
-			otext = ownerIsLuis ? ("by " + s.owner + " [Owner]") : ("by " + s.owner);
-			if (ownerIsLuis) ocolor = 0xffe8c870;
-		}
-		if (!otext.empty()) {
+		if (s.isMine && (ownerIsLuis || s.owner.empty())) {
+			std::string otext = "Yours";
 			int ow = minecraft->font->width(otext);
-			drawString(minecraft->font, otext, (int)x1 - 24 - ow, y + 18, ocolor);
+			drawString(minecraft->font, otext, (int)x1 - 24 - ow, y + 18, 0xffffdd44);
+		} else if (!s.owner.empty()) {
+			std::string byStr = "by ";
+			int totalW = minecraft->font->width(byStr + s.owner);
+			int ox = (int)x1 - 24 - totalW;
+			drawString(minecraft->font, byStr, ox, y + 18, 0xffaaaaaa);
+			drawString(minecraft->font, s.owner, ox + minecraft->font->width(byStr), y + 18, ownerIsLuis ? 0xffffe040 : 0xffaaaaaa);
 		}
 	} else {
 		drawString(minecraft->font, s.name.C_String(), xx1, y + 8, color);

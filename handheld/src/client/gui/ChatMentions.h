@@ -203,8 +203,6 @@ inline void drawWithMentions(
 }
 
 inline bool isOwnerChatLine(const std::string& msg) {
-	if (msg.size() > 7 && msg.compare(0, 7, "[Owner]") == 0)
-		return true;
 	if (msg.size() > 3 && msg[0] == '<') {
 		std::string::size_type closePos = msg.find('>');
 		if (closePos != std::string::npos && closePos > 1) {
@@ -225,33 +223,25 @@ inline void drawChatLine(
 ) {
 	if (!font || msg.empty()) return;
 	const unsigned int aMask = ((unsigned int)(alpha & 0xff)) << 24;
-	const unsigned int ownerTagCol  = 0x00ffd24du | aMask;
-	const unsigned int ownerNameCol = 0x00fff2a6u | aMask;
+	const unsigned int whiteCol     = 0x00ffffffu | aMask;
+	const unsigned int ownerNameCol = 0x00ffe040u | aMask;
 
-	// Owner announcement line: "[Owner] ..."
-	if (msg.size() > 7 && msg.compare(0, 7, "[Owner]") == 0) {
-		std::string tag = "[Owner]";
-		if (shadow) font->drawShadow(tag, (float)x, (float)y, (int)ownerTagCol);
-		else font->draw(tag, (float)x, (float)y, (int)ownerTagCol);
-		int tx = x + font->width(tag);
-		drawWithMentions(font, msg.substr(7), tx, y, 0xfff2a6, selfName, alpha, shadow);
-		return;
-	}
-
-	// Owner chat message: "<luis> ..."
+	// Yellow sender name for luis: "<luis> ..."
 	if (msg.size() > 3 && msg[0] == '<') {
 		std::string::size_type closePos = msg.find('>');
 		if (closePos != std::string::npos && closePos > 1) {
 			std::string sender = msg.substr(1, closePos - 1);
 			if (isOwnerName(sender)) {
-				std::string tag = "[Owner] ";
-				std::string speaker = msg.substr(0, closePos + 1);
-				if (shadow) font->drawShadow(tag, (float)x, (float)y, (int)ownerTagCol);
-				else font->draw(tag, (float)x, (float)y, (int)ownerTagCol);
-				int curX = x + font->width(tag);
-				if (shadow) font->drawShadow(speaker, (float)curX, (float)y, (int)ownerNameCol);
-				else font->draw(speaker, (float)curX, (float)y, (int)ownerNameCol);
-				curX += font->width(speaker);
+				int curX = x;
+				if (shadow) font->drawShadow("<", (float)curX, (float)y, (int)whiteCol);
+				else font->draw("<", (float)curX, (float)y, (int)whiteCol);
+				curX += font->width("<");
+				if (shadow) font->drawShadow(sender, (float)curX, (float)y, (int)ownerNameCol);
+				else font->draw(sender, (float)curX, (float)y, (int)ownerNameCol);
+				curX += font->width(sender);
+				if (shadow) font->drawShadow(">", (float)curX, (float)y, (int)whiteCol);
+				else font->draw(">", (float)curX, (float)y, (int)whiteCol);
+				curX += font->width(">");
 				drawWithMentions(font, msg.substr(closePos + 1), curX, y, 0xffffff, selfName, alpha, shadow);
 				return;
 			}

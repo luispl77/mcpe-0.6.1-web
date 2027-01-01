@@ -78,26 +78,24 @@ void PlayersList::renderItem(int i, int x, int y, int h, Tesselator& t) {
 	const bool isSel = (startSelected == i && Multitouch::getFirstActivePointerIdEx() >= 0) ||
 	                   selectedItem == i;
 
-	if (isOwner) {
-		unsigned int rowBg = isSel ? 0x809E684F : 0x16d4a840;
-		fill((int)x0 + 4, y + 1, (int)x1 - 4, y + h - 1, rowBg);
-		fill((int)x0 + 4, y + 3, (int)x0 + 6, y + h - 3, 0x98d8b25c);
-	} else if (isSel) {
+	if (isSel) {
 		fill((int)x0, y, (int)x1, y + h, 0x809E684F);
 	}
 
 	const bool isSelf = !selfName.empty() && p.name == selfName;
 	const int xx = (int)x0 + 24;
 
-	unsigned int nameColor = isOwner ? 0xfff8ecc2 : (p.online ? (isSelf ? 0xff80ff80 : 0xffffb0) : 0xffa0a0a0);
-	unsigned int subColor  = isOwner ? (p.online ? 0xffc8b47c : 0xff988860) : (p.online ? 0xffcccc90 : 0xff707070);
+	unsigned int nameColor = isOwner ? 0xffffe040 : (p.online ? (isSelf ? 0xff80ff80 : 0xffffffff) : 0xffa0a0a0);
+	unsigned int subColor  = p.online ? 0xffcccc90 : 0xff707070;
 
-	std::string title = isSelf ? (p.name + " (you)") : p.name;
 	int nameY = p.online ? (y + 6) : (y + 12);
-	drawString(minecraft->font, title, xx, nameY, nameColor);
-	if (isOwner) {
-		int bx = xx + minecraft->font->width(title) + 7;
-		drawString(minecraft->font, "Owner", bx, nameY, 0xffc8a856);
+	if (isOwner && isSelf) {
+		drawString(minecraft->font, p.name, xx, nameY, nameColor);
+		int sx = xx + minecraft->font->width(p.name);
+		drawString(minecraft->font, " (you)", sx, nameY, 0xffaaaaaa);
+	} else {
+		std::string title = isSelf ? (p.name + " (you)") : p.name;
+		drawString(minecraft->font, title, xx, nameY, nameColor);
 	}
 
 	if (p.online) {
@@ -505,12 +503,11 @@ void PlayersScreen::rebuildChatLines()
 		int ageW = age.empty() ? 0 : (f->width(age) + 6);
 		bool isOwner = ChatMentions::isOwnerName(m.user);
 		std::string prefix = m.user + ": ";
-		int ownerTagW = isOwner ? f->width("[Owner] ") : 0;
-		int prefixW = ownerTagW + f->width(prefix);
+		int prefixW = f->width(prefix);
 
 		bool isSelf = (!_accountName.empty() && ChatMentions::equalsIgnoreCase(m.user, _accountName));
 		bool mentionsSelf = (!_accountName.empty() && ChatMentions::containsMentionOf(m.text, _accountName));
-		unsigned int uColor = isOwner ? 0xfffff2a6 : (isSelf ? 0xff80ff80 : (m.online ? 0xffffd860 : 0xffcccccc));
+		unsigned int uColor = isOwner ? 0xffffe040 : (isSelf ? 0xff80ff80 : (m.online ? 0xfff0f0f0 : 0xffaaaaaa));
 
 		std::string rest = m.text;
 		bool first = true;
@@ -923,10 +920,6 @@ void PlayersScreen::renderChatPanel(int xm, int ym)
 			}
 			if (wl.isFirst) {
 				int x = px0 + 6;
-				if (wl.isOwner) {
-					drawString(font, "[Owner] ", x, ly, 0xffffd24d);
-					x += font->width("[Owner] ");
-				}
 				drawString(font, wl.user, x, ly, wl.userColor);
 				int uw = font->width(wl.user);
 				ChatMentions::drawWithMentions(font, wl.body, x + uw, ly, 0xf0f0f0, _accountName, 255, true);

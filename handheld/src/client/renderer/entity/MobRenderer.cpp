@@ -1,6 +1,7 @@
 #include "MobRenderer.h"
 #include "EntityRenderDispatcher.h"
 #include "../../gui/Font.h"
+#include "../../gui/ChatMentions.h"
 #include "../Tesselator.h"
 #include "../../Minecraft.h"
 #include "../../model/Model.h"
@@ -229,58 +230,27 @@ void MobRenderer::renderNameTag(Mob* mob, const std::string& name, float x, floa
 	glBlendFunc2(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 	Tesselator& t = Tesselator::instance;
 
-	bool isOwner = (name.size() > 8 && name.compare(0, 8, "[Owner] ") == 0);
+	bool isOwner = ChatMentions::isOwnerName(name);
 	const float hw = font->width(name) * 0.5f;
 	glDisable2(GL_TEXTURE_2D);
-	if (isOwner) {
-		// Subtle gold border around a warm dark-gold pill for the Owner
-		t.begin();
-		t.color(1.0f, 0.82f, 0.30f, 0.55f);
-		t.vertex(-hw - 2.5f, -2.0f, 0.0f);
-		t.vertex(-hw - 2.5f, +9.0f, 0.0f);
-		t.vertex(+hw + 2.5f, +9.0f, 0.0f);
-		t.vertex(+hw + 2.5f, -2.0f, 0.0f);
-		t.draw();
-		t.begin();
-		t.color(0.18f, 0.12f, 0.02f, 0.72f);
-		t.vertex(-hw - 1.5f, -1.0f, 0.0f);
-		t.vertex(-hw - 1.5f, +8.0f, 0.0f);
-		t.vertex(+hw + 1.5f, +8.0f, 0.0f);
-		t.vertex(+hw + 1.5f, -1.0f, 0.0f);
-		t.draw();
-	} else {
-		t.begin();
-		t.color(0.0f, 0.0f, 0.0f, 0.25f);
-		t.vertex(-hw - 1.0f, -1.0f, 0.0f);
-		t.vertex(-hw - 1.0f, +8.0f, 0.0f);
-		t.vertex(+hw + 1.0f, +8.0f, 0.0f);
-		t.vertex(+hw + 1.0f, -1.0f, 0.0f);
-		t.draw();
-	}
+	t.begin();
+	t.color(0.0f, 0.0f, 0.0f, 0.25f);
+	t.vertex(-hw - 1.0f, -1.0f, 0.0f);
+	t.vertex(-hw - 1.0f, +8.0f, 0.0f);
+	t.vertex(+hw + 1.0f, +8.0f, 0.0f);
+	t.vertex(+hw + 1.0f, -1.0f, 0.0f);
+	t.draw();
 	glEnable2(GL_TEXTURE_2D);
 
-	if (isOwner) {
-		std::string tag = "[Owner] ";
-		std::string rest = name.substr(8);
-		float tagW = (float)font->width(tag);
-		if (sneaking) {
-			font->draw(tag, -hw, 0.0f, 0x35ffd24d);
-			font->draw(rest, -hw + tagW, 0.0f, 0x35fff2a6);
-		} else {
-			font->draw(tag, -hw, 0.0f, 0x35ffd24d);
-			font->draw(rest, -hw + tagW, 0.0f, 0x35fff2a6);
-			glEnable2(GL_DEPTH_TEST);
-			glDepthMask(true);
-			font->draw(tag, -hw, 0.0f, 0xffffd24d);
-			font->draw(rest, -hw + tagW, 0.0f, 0xfffff2a6);
-		}
-	} else if (sneaking) {
-		font->draw(name, -hw, 0.0f, 0x20ffffff);
+	int faintCol = isOwner ? 0x30ffe040 : 0x20ffffff;
+	int solidCol = isOwner ? 0xffffe040 : 0xffffffff;
+	if (sneaking) {
+		font->draw(name, -hw, 0.0f, faintCol);
 	} else {
-		font->draw(name, -hw, 0.0f, 0x20ffffff);
+		font->draw(name, -hw, 0.0f, faintCol);
 		glEnable2(GL_DEPTH_TEST);
 		glDepthMask(true);
-		font->draw(name, -hw, 0.0f, 0xffffffff);
+		font->draw(name, -hw, 0.0f, solidCol);
 	}
 
 	glEnable2(GL_DEPTH_TEST);

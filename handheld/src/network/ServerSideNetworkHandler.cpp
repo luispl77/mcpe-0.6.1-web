@@ -290,7 +290,7 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, MessageP
 		// Helper: send private feedback line to owner
 		RakNet::BitStream replyBs;
 		if (equalsIgnoreCaseServer(verb, "help")) {
-			MessagePacket p("[Owner] Commands: /day /night /tp <player|x y z> /kick <player> /say <msg>");
+			MessagePacket p("Commands: /day /night /tp <player|x y z> /kick <player> /say <msg>");
 			p.write(&replyBs);
 			rakPeer->Send(&replyBs, HIGH_PRIORITY, RELIABLE_ORDERED, 0, source, false);
 			return;
@@ -300,7 +300,7 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, MessageP
 			level->setTime(0);
 			SetTimePacket tp(level->getTime());
 			raknetInstance->send(tp);
-			displayGameMessage("[Owner] Time set to day");
+			displayGameMessage("Time set to day");
 			return;
 		}
 		if (equalsIgnoreCaseServer(verb, "night") ||
@@ -308,11 +308,11 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, MessageP
 			level->setTime(12500);
 			SetTimePacket tp(level->getTime());
 			raknetInstance->send(tp);
-			displayGameMessage("[Owner] Time set to night");
+			displayGameMessage("Time set to night");
 			return;
 		}
 		if (equalsIgnoreCaseServer(verb, "say") && !rest.empty()) {
-			displayGameMessage("[Owner] " + rest);
+			displayGameMessage("[Server] " + rest);
 			return;
 		}
 		if (equalsIgnoreCaseServer(verb, "tp") && !rest.empty()) {
@@ -340,11 +340,11 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, MessageP
 				player->fallDistance = 0;
 				MovePlayerPacket mp(player->entityId, tx, ty, tz, player->xRot, player->yRot);
 				raknetInstance->send(mp);
-				MessagePacket p(("[Owner] Teleported to " + destLabel).c_str());
+				MessagePacket p(("Teleported to " + destLabel).c_str());
 				p.write(&replyBs);
 				rakPeer->Send(&replyBs, HIGH_PRIORITY, RELIABLE_ORDERED, 0, source, false);
 			} else {
-				MessagePacket p(("[Owner] Player not found: " + rest).c_str());
+				MessagePacket p(("Player not found: " + rest).c_str());
 				p.write(&replyBs);
 				rakPeer->Send(&replyBs, HIGH_PRIORITY, RELIABLE_ORDERED, 0, source, false);
 			}
@@ -363,9 +363,9 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, MessageP
 				std::string kickedName = target->name;
 				RakNet::RakNetGUID tguid = target->owner;
 				rakPeer->CloseConnection(tguid, true);
-				displayGameMessage("[Owner] Kicked " + kickedName);
+				displayGameMessage("Kicked " + kickedName);
 			} else {
-				MessagePacket p(("[Owner] Player not found: " + rest).c_str());
+				MessagePacket p(("Player not found: " + rest).c_str());
 				p.write(&replyBs);
 				rakPeer->Send(&replyBs, HIGH_PRIORITY, RELIABLE_ORDERED, 0, source, false);
 			}

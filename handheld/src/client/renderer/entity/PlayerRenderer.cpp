@@ -51,10 +51,7 @@ void PlayerRenderer::renderName( Mob* mob, float x, float y, float z ){
 	if (mob != entityRenderDispatcher->cameraEntity && mob->level->adventureSettings.showNameTags) {
 		const std::string& playerName = ((Player*)mob)->name;
 		if (!playerName.empty()) {
-			std::string display = ChatMentions::isOwnerName(playerName)
-				? (std::string("[Owner] ") + playerName)
-				: playerName;
-			renderNameTag(mob, display, x, y, z, 64);
+			renderNameTag(mob, playerName, x, y, z, 64);
 		}
 	}
 }

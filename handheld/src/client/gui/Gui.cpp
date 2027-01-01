@@ -448,10 +448,8 @@ void Gui::renderPlayerCountAndList(const int screenWidth, const int screenHeight
 	int cols = (count > 8) ? 2 : 1;
 	int rows = (count + cols - 1) / cols;
 	int maxNameW = font->width(hdr);
-	int ownerTagW = font->width("OWNER") + 10;
 	for (unsigned int i = 0; i < names.size(); ++i) {
 		int nw = font->width(names[i]) + 10;
-		if (ChatMentions::isOwnerName(names[i])) nw += ownerTagW;
 		if (nw > maxNameW) maxNameW = nw;
 	}
 	int colW = (cols == 2) ? Mth::Max(72, Mth::Min(110, maxNameW + 8)) : Mth::Max(96, Mth::Min(160, maxNameW + 14));
@@ -477,14 +475,10 @@ void Gui::renderPlayerCountAndList(const int screenWidth, const int screenHeight
 		int ry = py0 + 17 + row * rowH;
 		bool isOwner = ChatMentions::isOwnerName(names[idx]);
 		bool isSelf = (!selfName.empty() && names[idx] == selfName);
-		int dotCol = isOwner ? 0xffe0b850 : (isSelf ? 0xffe8d270 : 0xff66cc66);
-		int nameCol = isOwner ? 0xfff8eab8 : (isSelf ? 0xfff2e4a8 : 0xffe8e8e8);
+		int dotCol = isOwner ? 0xffe8cc44 : (isSelf ? 0xff80ff80 : 0xff66cc66);
+		int nameCol = isOwner ? 0xffffe040 : (isSelf ? 0xffb8f4b8 : 0xffe8e8e8);
 		fill(rx, ry + 3, rx + 2, ry + 5, dotCol);
 		font->drawShadow(names[idx], (float)(rx + 5), (float)ry, nameCol);
-		if (isOwner) {
-			int bx = rx + 5 + font->width(names[idx]) + 5;
-			font->drawShadow("Owner", (float)bx, (float)ry, 0xffd0ad52);
-		}
 	}
 }
 
@@ -932,9 +926,7 @@ void Gui::renderChatMessages( const int screenHeight, unsigned int max, bool isC
 					if (y < 16) break;
 					std::string msg = guiMessages.at(i).message;
 					bool pingMe = ChatMentions::containsMentionOf(msg, selfName);
-					bool fromOwner = ChatMentions::isOwnerChatLine(msg);
-					int bg = pingMe ? (((alpha / 2) << 24) | 0x3b2b00)
-					       : (fromOwner ? (((alpha / 2) << 24) | 0x2a1f00) : ((alpha / 2) << 24));
+					int bg = pingMe ? (((alpha / 2) << 24) | 0x3b2b00) : ((alpha / 2) << 24);
 					this->fill(x - 2, y - 1, x + boxW, y + 8, bg);
 					glEnable(GL_BLEND);
 					ChatMentions::drawChatLine(font, msg, (int)x, (int)y, selfName, alpha, true);
@@ -972,11 +964,8 @@ void Gui::renderChatMessages( const int screenHeight, unsigned int max, bool isC
 		const float y = (float)(baseY - row * 9);
 		std::string msg = guiMessages.at(idx).message;
 		bool pingMe = ChatMentions::containsMentionOf(msg, selfName);
-		bool fromOwner = ChatMentions::isOwnerChatLine(msg);
 		if (pingMe) {
 			this->fill(x - 1, y - 1, x + boxW, y + 8, 0x803b2b00);
-		} else if (fromOwner) {
-			this->fill(x - 1, y - 1, x + boxW, y + 8, 0x552a1f00);
 		}
 		glEnable(GL_BLEND);
 		ChatMentions::drawChatLine(font, msg, (int)x, (int)y, selfName, 255, true);
