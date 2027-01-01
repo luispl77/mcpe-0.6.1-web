@@ -517,6 +517,8 @@ void StartMenuScreen::render( int xm, int ym, float a )
 void StartMenuScreen::_drawFriendsCue() {
 	int online = minecraft->platform()->socialOnlineCount();
 	int unread = minecraft->platform()->socialUnreadChatCount();
+	int reqs = minecraft->platform()->socialPendingFriendCount();
+	int dms = minecraft->platform()->socialUnreadDmCount();
 
 	// 1. Subtle pixel-art speech bubble badge inside the top-right corner of the Friends tile
 	int bx = bJoin.x + bJoin.width - 14;
@@ -554,12 +556,21 @@ void StartMenuScreen::_drawFriendsCue() {
 	} else if (online > 0) {
 		snprintf(cap, sizeof(cap), "%d online - Chat", online);
 		col = 0xff98f098;
+	} else if (reqs > 0 && dms > 0) {
+		snprintf(cap, sizeof(cap), "%d req - %d DM", reqs, dms);
+		col = 0xffffe080;
+	} else if (reqs > 0) {
+		snprintf(cap, sizeof(cap), reqs == 1 ? "1 friend req" : "%d friend reqs", reqs);
+		col = 0xffffe080;
+	} else if (dms > 0) {
+		snprintf(cap, sizeof(cap), dms == 1 ? "1 new DM" : "%d new DMs", dms);
+		col = 0xffffe080;
 	} else if (unread > 0) {
 		if (unread > 9) snprintf(cap, sizeof(cap), "Chat - 9+ new");
 		else snprintf(cap, sizeof(cap), "Chat - %d new", unread);
 		col = 0xffffe080;
 	} else {
-		snprintf(cap, sizeof(cap), "Players & Chat");
+		snprintf(cap, sizeof(cap), "Friends & Chat");
 		col = 0xffaaaaaa;
 	}
 	int cx = bJoin.x + bJoin.width / 2;

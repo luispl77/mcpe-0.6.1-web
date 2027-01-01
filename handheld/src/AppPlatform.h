@@ -173,12 +173,19 @@ public:
 	virtual int moderationStatus() { return 0; }
 	virtual std::string moderationMessage() { return ""; }
 	virtual void clearModerationStatus() {}
+	virtual void friendAction(const std::string& action, const std::string& target) {}
+	virtual int friendActionStatus() { return 0; }
+	virtual std::string friendActionMessage() { return ""; }
+	virtual void clearFriendActionStatus() {}
 
 	virtual void startSocialSummary() {}
 	virtual void stopSocialSummary() {}
 	virtual int socialOnlineCount() { return 0; }
 	virtual int socialTotalAccounts() { return 0; }
 	virtual int socialUnreadChatCount() { return 0; }
+	virtual int socialUnreadGlobalChatCount() { return 0; }
+	virtual int socialPendingFriendCount() { return 0; }
+	virtual int socialUnreadDmCount() { return 0; }
 
 	virtual void startLobbyChat() {}
 	virtual void stopLobbyChat() {}
@@ -188,6 +195,12 @@ public:
 	virtual int lobbyChatSendStatus() { return 0; }
 	virtual std::string lobbyChatSendError() { return ""; }
 	virtual std::string lobbyChatSendNotice() { return ""; }
+	virtual std::string dmThreadRecords() { return ""; }
+	virtual void openDm(const std::string& peer) {}
+	virtual void closeDm() {}
+	virtual std::string activeDmPeer() { return ""; }
+	virtual std::string dmMessageRecords() { return ""; }
+	virtual void sendDm(const std::string& peer, const std::string& text) {}
 
 	virtual std::string getDateString(int s) { return ""; }
 	//virtual void createUserInputScreen(const char* types) {}

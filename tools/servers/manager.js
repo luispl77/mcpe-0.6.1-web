@@ -90,6 +90,9 @@ const CREATE_PER_HOUR = Number(process.env.MCPE_CREATE_PER_HOUR || 6);
  */
 const ACCOUNTS_FILE = process.env.MCPE_ACCOUNTS_FILE || path.join(ROOT || '.', 'accounts.json');
 const CHAT_FILE     = process.env.MCPE_CHAT_FILE || path.join(ROOT || '.', 'chat.json');
+const DMS_FILE      = process.env.MCPE_DMS_FILE || path.join(ROOT || '.', 'dms.json');
+const MAX_DM_THREAD = 100;
+const MAX_FRIENDS   = 200;
 const MODERATION_FILE = process.env.MCPE_MODERATION_FILE || path.join(ROOT || '.', 'moderation.txt');
 const MAX_CHAT      = 100;
 const CHAT_PER_MIN  = 20;
@@ -128,6 +131,9 @@ const signups = new Map();   // source -> [timestamps]
 const chatRates = new Map(); // user -> [timestamps]
 let chatMessages = [];       // [{id, user, text, ts}]
 let nextChatId = 0;
+const dmThreads = new Map(); // 'a|b' (lower sorted) -> [{id, from, to, text, ts}]
+let nextDmId = 0;
+const dmRates = new Map();   // user -> [timestamps]
 
 /* ---------------------------------------------------------------------------
  * Accounts
@@ -158,13 +164,19 @@ function loadAccounts() {
 		if (typeof a.user === 'string' && typeof a.salt === 'string' && typeof a.hash === 'string') {
 			const isBanned = !!a.banned || bannedNames.has(a.user.toLowerCase());
 			if (isBanned) bannedNames.add(a.user.toLowerCase());
+			const cleanList = (arr) => Array.isArray(arr)
+				? Array.from(new Set(arr.filter((v) => typeof v === 'string' && v.trim()).map((v) => v.trim().toLowerCase()))).slice(0, MAX_FRIENDS)
+				: [];
 			accounts.set(a.user, {
 				user: a.user, salt: a.salt, hash: a.hash, madeAt: Number(a.madeAt) || 0,
 				settings: typeof a.settings === 'string' ? a.settings.slice(0, 1500) : '',
 				moderator: !isBanned && !!a.moderator,
 				banned: isBanned,
 				bannedBy: typeof a.bannedBy === 'string' ? a.bannedBy : '',
-				bannedAt: Number(a.bannedAt) || 0
+				bannedAt: Number(a.bannedAt) || 0,
+				friends: cleanList(a.friends),
+				friendRequestsIn: cleanList(a.friendRequestsIn),
+				friendRequestsOut: cleanList(a.friendRequestsOut)
 			});
 		}
 	if (accounts.size) console.log('loaded %d account(s)', accounts.size);
@@ -208,6 +220,228 @@ function saveChat() {
 	const tmp = CHAT_FILE + '.tmp';
 	fs.writeFileSync(tmp, JSON.stringify(blob, null, 1), { mode: 0o600 });
 	fs.renameSync(tmp, CHAT_FILE);
+}
+
+function dmKeyFor(a, b) {
+	const la = String(a || '').trim().toLowerCase();
+	const lb = String(b || '').trim().toLowerCase();
+	return la < lb ? (la + '|' + lb) : (lb + '|' + la);
+}
+
+function loadDms() {
+	let blob;
+	try {
+		blob = JSON.parse(fs.readFileSync(DMS_FILE, 'utf8'));
+	} catch (e) {
+		return;
+	}
+	dmThreads.clear();
+	let maxId = Number(blob.nextId) || 0;
+	const threads = blob.threads && typeof blob.threads === 'object' ? blob.threads : {};
+	for (const [k, list] of Object.entries(threads)) {
+		if (!Array.isArray(list)) continue;
+		const clean = [];
+		for (const m of list.slice(-MAX_DM_THREAD)) {
+			if (!m || typeof m.from !== 'string' || typeof m.to !== 'string' || typeof m.text !== 'string') continue;
+			const id = Number(m.id) || (++maxId);
+			if (id > maxId) maxId = id;
+			clean.push({ id: id, from: m.from, to: m.to, text: m.text.slice(0, 160), ts: Number(m.ts) || 0 });
+		}
+		if (clean.length) dmThreads.set(k, clean);
+	}
+	nextDmId = maxId;
+	if (dmThreads.size) console.log('loaded %d DM thread(s)', dmThreads.size);
+}
+
+function saveDms() {
+	const threadsObj = {};
+	for (const [k, list] of dmThreads.entries()) {
+		if (list.length) threadsObj[k] = list;
+	}
+	const blob = { nextId: nextDmId, threads: threadsObj };
+	const tmp = DMS_FILE + '.tmp';
+	fs.writeFileSync(tmp, JSON.stringify(blob, null, 1), { mode: 0o600 });
+	fs.renameSync(tmp, DMS_FILE);
+}
+
+function ensureFriendArrays(acc) {
+	if (!Array.isArray(acc.friends)) acc.friends = [];
+	if (!Array.isArray(acc.friendRequestsIn)) acc.friendRequestsIn = [];
+	if (!Array.isArray(acc.friendRequestsOut)) acc.friendRequestsOut = [];
+}
+
+function removeItem(arr, val) {
+	const idx = arr.indexOf(val);
+	if (idx >= 0) arr.splice(idx, 1);
+}
+
+function addUnique(arr, val) {
+	if (arr.indexOf(val) < 0) arr.push(val);
+}
+
+function friendRelation(acc, otherKey) {
+	if (!acc || !otherKey) return '';
+	ensureFriendArrays(acc);
+	if (acc.friends.indexOf(otherKey) >= 0) return 'friend';
+	if (acc.friendRequestsIn.indexOf(otherKey) >= 0) return 'incoming';
+	if (acc.friendRequestsOut.indexOf(otherKey) >= 0) return 'outgoing';
+	return '';
+}
+
+function applyFriendAction(actorAcc, action, rawTarget) {
+	if (!actorAcc) return { ok: false, status: 401, error: 'Sign in first' };
+	ensureFriendArrays(actorAcc);
+	const op = String(action || '').trim().toLowerCase();
+	if (op !== 'add' && op !== 'accept' && op !== 'decline' && op !== 'cancel' && op !== 'remove') {
+		return { ok: false, status: 400, error: 'Unknown friend action' };
+	}
+	const targetKey = String(rawTarget || '').trim().toLowerCase();
+	if (!targetKey) return { ok: false, status: 400, error: 'Missing player name' };
+	const actorKey = actorAcc.user.toLowerCase();
+	if (targetKey === actorKey) return { ok: false, status: 400, error: 'Cannot add yourself' };
+
+	const targetAcc = accounts.get(targetKey) || null;
+	if (!targetAcc) return { ok: false, status: 404, error: 'Player has no account' };
+	if (isBannedName(targetKey) && (op === 'add' || op === 'accept')) {
+		return { ok: false, status: 403, error: 'That player is banned' };
+	}
+	ensureFriendArrays(targetAcc);
+
+	if (op === 'add') {
+		if (actorAcc.friends.indexOf(targetKey) >= 0) {
+			return { ok: true, status: 'friend', message: 'Already friends with ' + targetAcc.user };
+		}
+		if (actorAcc.friends.length >= MAX_FRIENDS) {
+			return { ok: false, status: 400, error: 'Friends list is full' };
+		}
+		// If they already sent us a request, accept immediately!
+		if (actorAcc.friendRequestsIn.indexOf(targetKey) >= 0) {
+			removeItem(actorAcc.friendRequestsIn, targetKey);
+			removeItem(targetAcc.friendRequestsOut, actorKey);
+			addUnique(actorAcc.friends, targetKey);
+			addUnique(targetAcc.friends, actorKey);
+			try { saveAccounts(); } catch (e) { return { ok: false, status: 500, error: 'Could not save' }; }
+			return { ok: true, status: 'friend', message: 'Now friends with ' + targetAcc.user };
+		}
+		if (actorAcc.friendRequestsOut.indexOf(targetKey) >= 0) {
+			return { ok: true, status: 'outgoing', message: 'Request already sent to ' + targetAcc.user };
+		}
+		addUnique(actorAcc.friendRequestsOut, targetKey);
+		addUnique(targetAcc.friendRequestsIn, actorKey);
+		try { saveAccounts(); } catch (e) { return { ok: false, status: 500, error: 'Could not save' }; }
+		return { ok: true, status: 'outgoing', message: 'Friend request sent to ' + targetAcc.user };
+	}
+
+	if (op === 'accept') {
+		if (actorAcc.friends.indexOf(targetKey) >= 0) {
+			return { ok: true, status: 'friend', message: 'Already friends with ' + targetAcc.user };
+		}
+		if (actorAcc.friendRequestsIn.indexOf(targetKey) < 0) {
+			return { ok: false, status: 404, error: 'No pending request from ' + targetAcc.user };
+		}
+		removeItem(actorAcc.friendRequestsIn, targetKey);
+		removeItem(targetAcc.friendRequestsOut, actorKey);
+		addUnique(actorAcc.friends, targetKey);
+		addUnique(targetAcc.friends, actorKey);
+		try { saveAccounts(); } catch (e) { return { ok: false, status: 500, error: 'Could not save' }; }
+		return { ok: true, status: 'friend', message: 'Accepted ' + targetAcc.user + ' as a friend' };
+	}
+
+	if (op === 'decline') {
+		removeItem(actorAcc.friendRequestsIn, targetKey);
+		removeItem(targetAcc.friendRequestsOut, actorKey);
+		try { saveAccounts(); } catch (e) { return { ok: false, status: 500, error: 'Could not save' }; }
+		return { ok: true, status: 'none', message: 'Declined request from ' + targetAcc.user };
+	}
+
+	if (op === 'cancel') {
+		removeItem(actorAcc.friendRequestsOut, targetKey);
+		removeItem(targetAcc.friendRequestsIn, actorKey);
+		try { saveAccounts(); } catch (e) { return { ok: false, status: 500, error: 'Could not save' }; }
+		return { ok: true, status: 'none', message: 'Canceled request to ' + targetAcc.user };
+	}
+
+	// remove
+	removeItem(actorAcc.friends, targetKey);
+	removeItem(targetAcc.friends, actorKey);
+	removeItem(actorAcc.friendRequestsIn, targetKey);
+	removeItem(actorAcc.friendRequestsOut, targetKey);
+	removeItem(targetAcc.friendRequestsIn, actorKey);
+	removeItem(targetAcc.friendRequestsOut, actorKey);
+	try { saveAccounts(); } catch (e) { return { ok: false, status: 500, error: 'Could not save' }; }
+	return { ok: true, status: 'none', message: 'Removed ' + targetAcc.user + ' from friends' };
+}
+
+function sendDirectMessage(senderAcc, rawTo, rawText) {
+	if (!senderAcc) return { ok: false, status: 401, error: 'Sign in first' };
+	const toKey = String(rawTo || '').trim().toLowerCase();
+	if (!toKey) return { ok: false, status: 400, error: 'Missing recipient' };
+	if (toKey === senderAcc.user.toLowerCase()) return { ok: false, status: 400, error: 'Cannot message yourself' };
+	const targetAcc = accounts.get(toKey) || null;
+	if (!targetAcc) return { ok: false, status: 404, error: 'Player has no account' };
+	if (isBannedName(toKey)) return { ok: false, status: 403, error: 'That player is banned' };
+	const text = cleanChatText(rawText);
+	if (!text) return { ok: false, status: 400, error: 'Message is empty' };
+	const now = Date.now();
+	if (!isOwnerAccount(senderAcc.user) && !isModeratorAccount(senderAcc.user)) {
+		const recent = (dmRates.get(senderAcc.user) || []).filter((t) => now - t < 60000);
+		if (recent.length && (now - recent[recent.length - 1]) < CHAT_MIN_GAP_MS)
+			return { ok: false, status: 429, error: 'Slow down a bit' };
+		if (recent.length >= CHAT_PER_MIN)
+			return { ok: false, status: 429, error: 'Too many messages, wait a moment' };
+		recent.push(now);
+		dmRates.set(senderAcc.user, recent);
+	}
+	const key = dmKeyFor(senderAcc.user, targetAcc.user);
+	let list = dmThreads.get(key);
+	if (!list) { list = []; dmThreads.set(key, list); }
+	const msg = { id: ++nextDmId, from: senderAcc.user, to: targetAcc.user, text: text, ts: now };
+	list.push(msg);
+	if (list.length > MAX_DM_THREAD) list.splice(0, list.length - MAX_DM_THREAD);
+	try { saveDms(); } catch (e) { console.log('dm save failed: %s', e.message); }
+	return { ok: true, message: msg, latestId: nextDmId };
+}
+
+function dmSummaryFor(acc) {
+	if (!acc) return { threads: [], latestIncomingDmId: 0 };
+	const meKey = acc.user.toLowerCase();
+	const sum = onlineSummary();
+	const onlineSet = new Set(sum.onlineNames.map((n) => n.toLowerCase()));
+	const out = [];
+	let latestIn = 0;
+	for (const [k, list] of dmThreads.entries()) {
+		if (!list.length) continue;
+		const parts = k.split('|');
+		if (parts.length !== 2) continue;
+		let peerKey = '';
+		if (parts[0] === meKey) peerKey = parts[1];
+		else if (parts[1] === meKey) peerKey = parts[0];
+		else continue;
+		const last = list[list.length - 1];
+		let lastInId = 0;
+		for (let i = list.length - 1; i >= 0; --i) {
+			if (list[i].to.toLowerCase() === meKey) {
+				lastInId = list[i].id;
+				break;
+			}
+		}
+		if (lastInId > latestIn) latestIn = lastInId;
+		const peerAcc = accounts.get(peerKey);
+		const peerName = peerAcc ? peerAcc.user : (last.from.toLowerCase() === peerKey ? last.from : last.to);
+		out.push({
+			peer: peerName,
+			online: onlineSet.has(peerKey),
+			moderator: isModeratorAccount(peerKey),
+			banned: isBannedName(peerKey),
+			lastId: last.id,
+			lastInId: lastInId,
+			lastFrom: last.from,
+			lastText: last.text,
+			lastTs: last.ts
+		});
+	}
+	out.sort((a, b) => (b.lastId - a.lastId));
+	return { threads: out, latestIncomingDmId: latestIn };
 }
 
 function cleanChatText(value) {
@@ -718,7 +952,7 @@ function send(res, code, body) {
 		'content-type': 'application/json',
 		'content-length': payload.length,
 		'access-control-allow-origin': '*',
-		'access-control-allow-headers': 'content-type',
+		'access-control-allow-headers': 'content-type, x-mcpe-token',
 		'cache-control': 'no-store'
 	});
 	res.end(payload);
@@ -745,6 +979,16 @@ const sourceOf = (req) =>
 
 const server = http.createServer((req, res) => {
 	const route = (req.url || '/').split('?')[0].replace(/\/+$/, '') || '/';
+	const reqToken = () => {
+		const h = req.headers['x-mcpe-token'];
+		if (typeof h === 'string' && h.trim()) return h.trim();
+		const q = (req.url || '').indexOf('?');
+		if (q >= 0) {
+			const t = new URLSearchParams(req.url.slice(q + 1)).get('token');
+			if (t) return t;
+		}
+		return '';
+	};
 
 	if (req.method === 'OPTIONS') return send(res, 204, {});
 
@@ -775,6 +1019,7 @@ const server = http.createServer((req, res) => {
 	}
 
 	if (route === '/players' && req.method === 'GET') {
+		const viewerAcc = accountFor(reqToken());
 		const seenByLower = new Map();
 		const list = [];
 		for (const s of running.values()) {
@@ -790,7 +1035,8 @@ const server = http.createServer((req, res) => {
 					serverMode: s.mode || 'creative',
 					locked: !!s.passwordHash,
 					moderator: isModeratorAccount(key),
-					banned: isBannedName(key)
+					banned: isBannedName(key),
+					friendStatus: friendRelation(viewerAcc, key)
 				};
 				seenByLower.set(key, rec);
 				list.push(rec);
@@ -808,7 +1054,8 @@ const server = http.createServer((req, res) => {
 				serverMode: '',
 				locked: false,
 				moderator: isModeratorAccount(key),
-				banned: isBannedName(key)
+				banned: isBannedName(key),
+				friendStatus: friendRelation(viewerAcc, key)
 			};
 			seenByLower.set(key, rec);
 			list.push(rec);
@@ -843,6 +1090,14 @@ const server = http.createServer((req, res) => {
 	if (route === '/social' && req.method === 'GET') {
 		const sum = onlineSummary();
 		const last = chatMessages.length ? chatMessages[chatMessages.length - 1] : null;
+		const viewerAcc = accountFor(reqToken());
+		let pendingFriendRequests = 0;
+		let dmSum = { threads: [], latestIncomingDmId: 0 };
+		if (viewerAcc) {
+			ensureFriendArrays(viewerAcc);
+			pendingFriendRequests = viewerAcc.friendRequestsIn.length;
+			dmSum = dmSummaryFor(viewerAcc);
+		}
 		return send(res, 200, {
 			onlineCount: sum.onlineCount,
 			onlineNames: sum.onlineNames,
@@ -850,7 +1105,10 @@ const server = http.createServer((req, res) => {
 			latestChatId: nextChatId,
 			latestChatUser: last ? last.user : '',
 			latestChatText: last ? last.text : '',
-			latestChatTs: last ? last.ts : 0
+			latestChatTs: last ? last.ts : 0,
+			pendingFriendRequests: pendingFriendRequests,
+			latestIncomingDmId: dmSum.latestIncomingDmId,
+			dmThreads: dmSum.threads
 		});
 	}
 
@@ -890,6 +1148,76 @@ const server = http.createServer((req, res) => {
 		});
 	}
 
+	if (route === '/friends' && req.method === 'GET') {
+		const account = accountFor(reqToken());
+		if (!account) return send(res, 401, { error: 'Sign in first' });
+		ensureFriendArrays(account);
+		return send(res, 200, {
+			friends: account.friends,
+			incoming: account.friendRequestsIn,
+			outgoing: account.friendRequestsOut
+		});
+	}
+
+	if (route === '/friends' && req.method === 'POST') {
+		return readBody(req, (body) => {
+			if (body === undefined) return send(res, 413, { error: 'body too large' });
+			if (!body) return send(res, 400, { error: 'bad json' });
+			const account = accountFor(body.token);
+			if (!account) return send(res, 401, { error: 'Sign in first' });
+			const out = applyFriendAction(account, body.action, body.target);
+			if (!out.ok) return send(res, out.status || 400, { error: out.error });
+			return send(res, 200, {
+				ok: true,
+				status: out.status,
+				message: out.message
+			});
+		});
+	}
+
+	if (route === '/dms' && req.method === 'GET') {
+		const account = accountFor(reqToken());
+		if (!account) return send(res, 401, { error: 'Sign in first' });
+		const qIdx = (req.url || '').indexOf('?');
+		let peer = '';
+		if (qIdx >= 0) {
+			peer = (new URLSearchParams(req.url.slice(qIdx + 1)).get('with') || '').trim();
+		}
+		if (peer) {
+			const peerKey = peer.toLowerCase();
+			const peerAcc = accounts.get(peerKey);
+			const sum = onlineSummary();
+			const onlineSet = new Set(sum.onlineNames.map((n) => n.toLowerCase()));
+			const list = dmThreads.get(dmKeyFor(account.user, peerKey)) || [];
+			return send(res, 200, {
+				peer: peerAcc ? peerAcc.user : peer,
+				online: onlineSet.has(peerKey),
+				moderator: isModeratorAccount(peerKey),
+				banned: isBannedName(peerKey),
+				messages: list,
+				latestId: list.length ? list[list.length - 1].id : 0
+			});
+		}
+		const dmSum = dmSummaryFor(account);
+		return send(res, 200, {
+			threads: dmSum.threads,
+			latestIncomingDmId: dmSum.latestIncomingDmId
+		});
+	}
+
+	if (route === '/dms' && req.method === 'POST') {
+		return readBody(req, (body) => {
+			if (body === undefined) return send(res, 413, { error: 'message too large' });
+			if (!body) return send(res, 400, { error: 'bad json' });
+			const rawAcc = accountForRaw(body.token);
+			if (!rawAcc) return send(res, 401, { error: 'Sign in to message' });
+			if (isBannedName(rawAcc.user)) return send(res, 403, { error: 'This account is banned' });
+			const out = sendDirectMessage(rawAcc, body.to, body.text);
+			if (!out.ok) return send(res, out.status || 400, { error: out.error });
+			return send(res, 200, { ok: true, message: out.message, latestId: out.latestId });
+		});
+	}
+
 	if (route === '/chat' && req.method === 'POST') {
 		return readBody(req, (body) => {
 			if (body === undefined) return send(res, 413, { error: 'message too large' });
@@ -900,6 +1228,14 @@ const server = http.createServer((req, res) => {
 			const account = rawAcc;
 			const text = cleanChatText(body.text);
 			if (!text) return send(res, 400, { error: 'Message is empty' });
+			if (text.startsWith('/')) {
+				const dmMatch = text.match(/^\/(?:msg|dm|w)\s+([A-Za-z0-9_]{3,16})\s+(.+)$/i);
+				if (dmMatch) {
+					const out = sendDirectMessage(account, dmMatch[1], dmMatch[2]);
+					if (!out.ok) return send(res, out.status || 400, { error: out.error });
+					return send(res, 200, { ok: true, notice: 'DM sent to ' + out.message.to, dmPeer: out.message.to, latestId: nextChatId });
+				}
+			}
 			if (text.startsWith('/') && (isOwnerAccount(account.user) || isModeratorAccount(account.user))) {
 				const m = text.match(/^\/(mod|unmod|ban|unban)\s+(.+)$/i);
 				if (m) {
@@ -966,7 +1302,7 @@ const server = http.createServer((req, res) => {
 				return hashPassword(pass, salt, (hash) => {
 					if (!hash) return send(res, 500, { error: 'could not make the account' });
 					if (bannedNames.has(user)) return send(res, 403, { error: 'This name is banned' });
-					const account = { user: user, salt: salt, hash: hash, madeAt: Date.now(), moderator: false, banned: false };
+					const account = { user: user, salt: salt, hash: hash, madeAt: Date.now(), moderator: false, banned: false, friends: [], friendRequestsIn: [], friendRequestsOut: [] };
 					accounts.set(user, account);
 					try { saveAccounts(); } catch (e) {
 						accounts.delete(user);
@@ -1333,6 +1669,7 @@ function restore() {
 loadAccounts();
 writeModerationFile();
 loadChat();
+loadDms();
 restore();
 publish();
 server.listen(PORT, HOST, () => {

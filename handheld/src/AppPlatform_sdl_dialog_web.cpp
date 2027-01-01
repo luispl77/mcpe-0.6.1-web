@@ -476,6 +476,78 @@ EM_JS(char*, mcpe_social_chat_send_notice, (), {
 std::string AppPlatform_sdl::lobbyChatSendError() { return takeString(mcpe_social_chat_send_error()); }
 std::string AppPlatform_sdl::lobbyChatSendNotice() { return takeString(mcpe_social_chat_send_notice()); }
 
+EM_JS(void, mcpe_players_friend_action, (const char* action, const char* target), {
+	if (window.mcpePlayers) window.mcpePlayers.friendAction(UTF8ToString(action), UTF8ToString(target));
+});
+EM_JS(int, mcpe_players_friend_status, (), {
+	return window.mcpePlayers ? (window.mcpePlayers.friendStatus() | 0) : 0;
+});
+EM_JS(char*, mcpe_players_friend_message, (), {
+	var text = window.mcpePlayers ? (window.mcpePlayers.friendMessage() || '') : '';
+	var len = lengthBytesUTF8(text) + 1;
+	var buf = _malloc(len);
+	stringToUTF8(text, buf, len);
+	return buf;
+});
+EM_JS(void, mcpe_players_clear_friend_status, (), {
+	if (window.mcpePlayers) window.mcpePlayers.clearFriendStatus();
+});
+EM_JS(int, mcpe_social_unread_global_chat, (), {
+	return window.mcpeSocial ? (window.mcpeSocial.unreadGlobalChatCount() | 0) : 0;
+});
+EM_JS(int, mcpe_social_pending_friends, (), {
+	return window.mcpeSocial ? (window.mcpeSocial.pendingFriendCount() | 0) : 0;
+});
+EM_JS(int, mcpe_social_unread_dms, (), {
+	return window.mcpeSocial ? (window.mcpeSocial.unreadDmCount() | 0) : 0;
+});
+EM_JS(char*, mcpe_social_dm_threads, (), {
+	var text = window.mcpeSocial ? (window.mcpeSocial.dmThreadRecords() || '') : '';
+	var len = lengthBytesUTF8(text) + 1;
+	var buf = _malloc(len);
+	stringToUTF8(text, buf, len);
+	return buf;
+});
+EM_JS(void, mcpe_social_open_dm, (const char* peer), {
+	if (window.mcpeSocial) window.mcpeSocial.openDm(UTF8ToString(peer));
+});
+EM_JS(void, mcpe_social_close_dm, (), {
+	if (window.mcpeSocial) window.mcpeSocial.closeDm();
+});
+EM_JS(char*, mcpe_social_active_dm_peer, (), {
+	var text = window.mcpeSocial ? (window.mcpeSocial.activeDmPeer() || '') : '';
+	var len = lengthBytesUTF8(text) + 1;
+	var buf = _malloc(len);
+	stringToUTF8(text, buf, len);
+	return buf;
+});
+EM_JS(char*, mcpe_social_dm_messages, (), {
+	var text = window.mcpeSocial ? (window.mcpeSocial.dmMessageRecords() || '') : '';
+	var len = lengthBytesUTF8(text) + 1;
+	var buf = _malloc(len);
+	stringToUTF8(text, buf, len);
+	return buf;
+});
+EM_JS(void, mcpe_social_send_dm, (const char* peer, const char* text), {
+	if (window.mcpeSocial) window.mcpeSocial.sendDm(UTF8ToString(peer), UTF8ToString(text));
+});
+
+void AppPlatform_sdl::friendAction(const std::string& action, const std::string& target) { mcpe_players_friend_action(action.c_str(), target.c_str()); }
+int AppPlatform_sdl::friendActionStatus() { return mcpe_players_friend_status(); }
+std::string AppPlatform_sdl::friendActionMessage() { return takeString(mcpe_players_friend_message()); }
+void AppPlatform_sdl::clearFriendActionStatus() { mcpe_players_clear_friend_status(); }
+
+int AppPlatform_sdl::socialUnreadGlobalChatCount() { return mcpe_social_unread_global_chat(); }
+int AppPlatform_sdl::socialPendingFriendCount()    { return mcpe_social_pending_friends(); }
+int AppPlatform_sdl::socialUnreadDmCount()         { return mcpe_social_unread_dms(); }
+
+std::string AppPlatform_sdl::dmThreadRecords() { return takeString(mcpe_social_dm_threads()); }
+void AppPlatform_sdl::openDm(const std::string& peer) { mcpe_social_open_dm(peer.c_str()); }
+void AppPlatform_sdl::closeDm() { mcpe_social_close_dm(); }
+std::string AppPlatform_sdl::activeDmPeer() { return takeString(mcpe_social_active_dm_peer()); }
+std::string AppPlatform_sdl::dmMessageRecords() { return takeString(mcpe_social_dm_messages()); }
+void AppPlatform_sdl::sendDm(const std::string& peer, const std::string& text) { mcpe_social_send_dm(peer.c_str(), text.c_str()); }
+
 /* ---------------------------------------------------------------------------
  * The soft keyboard
  *

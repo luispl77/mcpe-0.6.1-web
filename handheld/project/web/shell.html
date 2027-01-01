@@ -2356,10 +2356,23 @@
     var playersLoaded = false;
     var modActionStatus = 0; // 0=idle, 1=working, 2=ok, 3=error
     var modActionMsg = '';
+    var friendActionStatus = 0; // 0=idle, 1=working, 2=ok, 3=error
+    var friendActionMsg = '';
+
+    function authHeaders() {
+      return tok ? { 'X-MCPE-Token': tok } : {};
+    }
+
+    function friendCode(s) {
+      if (s === 'friend') return 1;
+      if (s === 'incoming') return 2;
+      if (s === 'outgoing') return 3;
+      return 0;
+    }
 
     function refreshPlayers() {
       if (!url) { playersList = []; playersLoaded = true; return; }
-      fetch(url + '/players', { cache: 'no-store' })
+      fetch(url + '/players', { cache: 'no-store', headers: authHeaders() })
         .then(function (r) { return r.ok ? r.json() : { players: [] }; })
         .then(function (data) {
           playersList = Array.isArray(data.players) ? data.players : [];
@@ -2383,10 +2396,13 @@
         return playersList.map(function (p) {
           var route = (p.online && p.serverId && window.mcpeLobby && window.mcpeLobby.routeForId)
             ? window.mcpeLobby.routeForId(p.serverId) : 0;
-          return (p.name || '') + '\t' + (p.online ? 1 : 0) + '\t' +
+          var pname = String(p.name || '');
+          var unreadDm = dmUnreadForPeer(pname) ? 1 : 0;
+          return pname + '\t' + (p.online ? 1 : 0) + '\t' +
                  (p.serverName || '') + '\t' + (p.serverMode || '') + '\t' +
                  (route >>> 0) + '\t' + (p.locked ? 1 : 0) + '\t' +
-                 (p.moderator ? 1 : 0) + '\t' + (p.banned ? 1 : 0);
+                 (p.moderator ? 1 : 0) + '\t' + (p.banned ? 1 : 0) + '\t' +
+                 friendCode(p.friendStatus) + '\t' + unreadDm;
         }).join('\n');
       },
       moderate: function (action, target) {
@@ -2416,18 +2432,56 @@
       },
       modStatus: function () { return modActionStatus; },
       modMessage: function () { return modActionMsg; },
-      clearModStatus: function () { if (modActionStatus !== 1) modActionStatus = 0; }
+      clearModStatus: function () { if (modActionStatus !== 1) modActionStatus = 0; },
+      friendAction: function (action, target) {
+        if (!url || !tok) { friendActionStatus = 3; friendActionMsg = 'Sign in first'; return; }
+        friendActionStatus = 1;
+        friendActionMsg = '';
+        fetch(url + '/friends', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token: tok, action: String(action || ''), target: String(target || '') })
+        }).then(function (r) {
+          return r.json().catch(function () { return {}; }).then(function (body) { return { ok: r.ok, body: body }; });
+        }).then(function (out) {
+          if (!out.ok) {
+            friendActionStatus = 3;
+            friendActionMsg = out.body.error || 'Action failed';
+            return;
+          }
+          friendActionStatus = 2;
+          friendActionMsg = out.body.message || 'Done';
+          refreshPlayers();
+          refreshSocialSummary();
+        }).catch(function () {
+          friendActionStatus = 3;
+          friendActionMsg = 'Network error';
+        });
+      },
+      friendStatus: function () { return friendActionStatus; },
+      friendMessage: function () { return friendActionMsg; },
+      clearFriendStatus: function () { if (friendActionStatus !== 1) friendActionStatus = 0; }
     };
 
-    // Social summary (Home screen badge) + Global Lobby Chat (Friends -> Chat tab).
+    // Social summary (Home screen badge) + Global Lobby Chat + Direct Messages.
     var SEEN_CHAT_KEY = 'mcpe.chat.seenId';
+    var SEEN_DM_KEY   = 'mcpe.dm.seenByPeer';
     var seenChatId = 0;
     try { seenChatId = Math.max(0, Number(localStorage.getItem(SEEN_CHAT_KEY) || 0) || 0); } catch (e) {}
-    var socialSummary = { onlineCount: 0, totalAccounts: 0, latestChatId: 0 };
+    var seenDmMap = {};
+    try {
+      var rawDmSeen = JSON.parse(localStorage.getItem(SEEN_DM_KEY) || '{}');
+      if (rawDmSeen && typeof rawDmSeen === 'object') seenDmMap = rawDmSeen;
+    } catch (e) {}
+    var socialSummary = { onlineCount: 0, totalAccounts: 0, latestChatId: 0, pendingFriendRequests: 0, latestIncomingDmId: 0 };
     var summaryPoll = null;
     var chatMessages = [];
     var chatOnlineSet = {};
     var chatModSet = {};
+    var dmThreads = [];
+    var dmPeer = '';
+    var dmMessages = [];
+    var dmPeerOnline = false;
     var chatPoll = null;
     var chatSendStatus = 0; // 0=idle, 1=sending, 2=ok, 3=error
     var chatSendError = '';
@@ -2440,9 +2494,51 @@
       }
     }
 
+    function dmSeenKey(peer) {
+      return (me ? String(me).toLowerCase() : '') + ':' + String(peer || '').toLowerCase();
+    }
+
+    function dmSeenFor(peer) {
+      return Number(seenDmMap[dmSeenKey(peer)] || 0) || 0;
+    }
+
+    function saveSeenDm(peer, id) {
+      if (!peer || !me) return;
+      var k = dmSeenKey(peer);
+      var prev = Number(seenDmMap[k] || 0) || 0;
+      if (id > prev) {
+        seenDmMap[k] = id;
+        try { localStorage.setItem(SEEN_DM_KEY, JSON.stringify(seenDmMap)); } catch (e) {}
+      }
+    }
+
+    function dmUnreadForPeer(peer) {
+      if (!tok || !peer) return false;
+      var low = String(peer).toLowerCase();
+      for (var i = 0; i < dmThreads.length; i++) {
+        var t = dmThreads[i];
+        if (String(t.peer || '').toLowerCase() === low) {
+          var inId = Number(t.lastInId || 0) || 0;
+          return inId > dmSeenFor(t.peer);
+        }
+      }
+      return false;
+    }
+
+    function unreadDmThreadCount() {
+      if (!tok) return 0;
+      var n = 0;
+      for (var i = 0; i < dmThreads.length; i++) {
+        var t = dmThreads[i];
+        var inId = Number(t.lastInId || 0) || 0;
+        if (inId > dmSeenFor(t.peer)) n++;
+      }
+      return n;
+    }
+
     function refreshSocialSummary() {
       if (!url) return;
-      fetch(url + '/social', { cache: 'no-store' })
+      fetch(url + '/social', { cache: 'no-store', headers: authHeaders() })
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (d) {
           if (!d) return;
@@ -2450,6 +2546,37 @@
           socialSummary.onlineNames = Array.isArray(d.onlineNames) ? d.onlineNames : null;
           socialSummary.totalAccounts = Number(d.totalAccounts) || 0;
           socialSummary.latestChatId = Math.max(socialSummary.latestChatId, Number(d.latestChatId) || 0);
+          socialSummary.pendingFriendRequests = tok ? (Number(d.pendingFriendRequests) || 0) : 0;
+          socialSummary.latestIncomingDmId = tok ? (Number(d.latestIncomingDmId) || 0) : 0;
+          if (tok && Array.isArray(d.dmThreads)) dmThreads = d.dmThreads;
+          else if (!tok) dmThreads = [];
+        })
+        .catch(function () {});
+    }
+
+    function refreshDmMessages() {
+      if (!url || !tok || !dmPeer) return;
+      var target = dmPeer;
+      fetch(url + '/dms?with=' + encodeURIComponent(target), { cache: 'no-store', headers: authHeaders() })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (d) {
+          if (!d || dmPeer.toLowerCase() !== target.toLowerCase()) return;
+          if (Array.isArray(d.messages)) dmMessages = d.messages;
+          dmPeerOnline = !!d.online;
+          var latest = Number(d.latestId) || 0;
+          if (latest > 0) saveSeenDm(target, latest);
+        })
+        .catch(function () {});
+    }
+
+    function refreshDmThreads() {
+      if (!url || !tok) { dmThreads = []; return; }
+      fetch(url + '/dms', { cache: 'no-store', headers: authHeaders() })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (d) {
+          if (!d) return;
+          if (Array.isArray(d.threads)) dmThreads = d.threads;
+          socialSummary.latestIncomingDmId = Number(d.latestIncomingDmId) || 0;
         })
         .catch(function () {});
     }
@@ -2478,6 +2605,10 @@
           chatModSet = mset;
         })
         .catch(function () {});
+      if (tok) {
+        refreshDmThreads();
+        if (dmPeer) refreshDmMessages();
+      }
     }
 
     window.mcpeSocial = {
@@ -2502,9 +2633,20 @@
         return socialSummary.onlineCount | 0;
       },
       totalAccounts: function () { return socialSummary.totalAccounts | 0; },
-      unreadChatCount: function () {
+      unreadGlobalChatCount: function () {
         var diff = (socialSummary.latestChatId | 0) - (seenChatId | 0);
         return diff > 0 ? diff : 0;
+      },
+      pendingFriendCount: function () {
+        return tok ? (socialSummary.pendingFriendRequests | 0) : 0;
+      },
+      unreadDmCount: function () {
+        return unreadDmThreadCount() | 0;
+      },
+      unreadChatCount: function () {
+        var g = (socialSummary.latestChatId | 0) - (seenChatId | 0);
+        if (g < 0) g = 0;
+        return g + (unreadDmThreadCount() | 0) + (tok ? (socialSummary.pendingFriendRequests | 0) : 0);
       },
       startChat: function () {
         if (chatPoll) return;
@@ -2546,6 +2688,7 @@
             chatSendNotice = out.body.notice;
             refreshPlayers();
             refreshLobbyChat();
+            refreshDmThreads();
             return;
           }
           if (!out.ok || !out.body.message) {
@@ -2563,6 +2706,90 @@
           chatSendStatus = 2;
           chatSendError = '';
           chatSendNotice = '';
+        }).catch(function () {
+          chatSendStatus = 3;
+          chatSendError = 'Network error';
+        });
+      },
+      dmThreadRecords: function () {
+        if (!tok) return '';
+        return dmThreads.map(function (t) {
+          var peer = String(t.peer || '').replace(/[\t\r\n]/g, ' ');
+          var on = (t.online || chatOnlineSet[peer.toLowerCase()]) ? 1 : 0;
+          var isMod = (t.moderator || chatModSet[peer.toLowerCase()]) ? 1 : 0;
+          var sec = Math.floor((Number(t.lastTs) || 0) / 1000);
+          var unread = (Number(t.lastInId || 0) > dmSeenFor(peer)) ? 1 : 0;
+          var txt = String(t.lastText || '').replace(/[\t\r\n]/g, ' ');
+          return peer + '\t' + on + '\t' + isMod + '\t' + (t.lastId | 0) + '\t' +
+                 String(t.lastFrom || '') + '\t' + sec + '\t' + unread + '\t' + txt;
+        }).join('\n');
+      },
+      openDm: function (peer) {
+        var p = String(peer || '').trim();
+        if (!p) { dmPeer = ''; dmMessages = []; return; }
+        if (dmPeer.toLowerCase() !== p.toLowerCase()) {
+          dmPeer = p;
+          dmMessages = [];
+          dmPeerOnline = !!chatOnlineSet[p.toLowerCase()];
+        }
+        // Mark any known incoming id seen immediately
+        for (var i = 0; i < dmThreads.length; i++) {
+          if (String(dmThreads[i].peer || '').toLowerCase() === p.toLowerCase()) {
+            var id = Math.max(Number(dmThreads[i].lastId || 0), Number(dmThreads[i].lastInId || 0));
+            if (id > 0) saveSeenDm(p, id);
+            break;
+          }
+        }
+        refreshDmMessages();
+      },
+      closeDm: function () {
+        dmPeer = '';
+        dmMessages = [];
+      },
+      activeDmPeer: function () { return dmPeer; },
+      dmMessageRecords: function () {
+        if (!tok || !dmPeer) return '';
+        return dmMessages.map(function (m) {
+          var u = String(m.from || '').replace(/[\t\r\n]/g, ' ');
+          var t = String(m.text || '').replace(/[\t\r\n]/g, ' ');
+          var sec = Math.floor((Number(m.ts) || 0) / 1000);
+          var on = (u.toLowerCase() === dmPeer.toLowerCase() ? dmPeerOnline : true) || chatOnlineSet[u.toLowerCase()] ? 1 : 0;
+          var isMod = chatModSet[u.toLowerCase()] ? 1 : 0;
+          return (m.id | 0) + '\t' + u + '\t' + sec + '\t' + on + '\t' + t + '\t' + isMod;
+        }).join('\n');
+      },
+      sendDm: function (peer, text) {
+        if (!url) { chatSendStatus = 3; chatSendError = 'Chat unavailable'; return; }
+        if (!tok) { chatSendStatus = 3; chatSendError = 'Sign in to message'; return; }
+        var target = String(peer || dmPeer || '').trim();
+        if (!target) { chatSendStatus = 3; chatSendError = 'No recipient'; return; }
+        chatSendStatus = 1;
+        chatSendError = '';
+        chatSendNotice = '';
+        fetch(url + '/dms', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token: tok, to: target, text: String(text || '') })
+        }).then(function (r) {
+          return r.json().catch(function () { return {}; }).then(function (body) { return { ok: r.ok, body: body }; });
+        }).then(function (out) {
+          if (!out.ok || !out.body.message) {
+            chatSendStatus = 3;
+            chatSendError = out.body.error || 'Could not send';
+            return;
+          }
+          var m = out.body.message;
+          if (dmPeer.toLowerCase() === target.toLowerCase()) {
+            var exists = false;
+            for (var i = 0; i < dmMessages.length; i++) { if (dmMessages[i].id === m.id) { exists = true; break; } }
+            if (!exists) dmMessages.push(m);
+            if (dmMessages.length > 100) dmMessages.splice(0, dmMessages.length - 100);
+          }
+          saveSeenDm(target, m.id | 0);
+          chatSendStatus = 2;
+          chatSendError = '';
+          chatSendNotice = '';
+          refreshDmThreads();
         }).catch(function () {
           chatSendStatus = 3;
           chatSendError = 'Network error';
@@ -2618,6 +2845,8 @@
             triggerOptionsReload();
           }
           refreshMine();
+          refreshPlayers();
+          refreshSocialSummary();
           if (window.mcpeLobby && window.mcpeLobby.refreshNow) window.mcpeLobby.refreshNow();
           authStatus = OK;
         }).catch(function () {
@@ -2631,7 +2860,7 @@
        * which is what makes a restart not sign everybody out; the cost is
        * that a token stays good until it expires or the password changes. On
        * a shared machine, change the password. */
-      logOut: function () { forget(); },
+      logOut: function () { forget(); dmPeer = ''; dmMessages = []; dmThreads = []; socialSummary.pendingFriendRequests = 0; socialSummary.latestIncomingDmId = 0; refreshPlayers(); },
 
       // The USERINPUT convention again: reporting consumes.
       status: function () { var s = authStatus; if (s !== NOTINITED) authStatus = NOTINITED; return s; },

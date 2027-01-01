@@ -7,28 +7,33 @@
 #include "../../Minecraft.h"
 #include "../../sound/SoundEngine.h"
 #include "../../../AppPlatform.h"
-#include "../../../platform/time.h"
+#include "../../../network/RakNetInstance.h"
 #include "../../../platform/input/Keyboard.h"
 #include "../../../platform/input/Mouse.h"
 #include "../../../platform/input/Multitouch.h"
-#include "../../../network/RakNetInstance.h"
-#include "../../../network/WebRakNetInstance.h"
-
+#include "../../../platform/time.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
 
-static const int ID_BACK        = 1;
-static const int ID_ACCOUNT     = 2;
-static const int ID_JOIN        = 3;
-static const int ID_TAB_PLAYERS = 4;
-static const int ID_TAB_CHAT    = 5;
-static const int ID_CHAT_SEND    = 6;
-static const int ID_SIGNIN_CHAT  = 7;
-static const int ID_CHAT_MENTION = 8;
-static const int ID_MOD_TOGGLE   = 9;
-static const int ID_BAN_TOGGLE   = 10;
+#include "../../../network/WebRakNetInstance.h"
+
+static const int ID_BACK         = 1;
+static const int ID_JOIN         = 2;
+static const int ID_ACCOUNT      = 3;
+static const int ID_TAB_FRIENDS  = 4;
+static const int ID_TAB_PLAYERS  = 5;
+static const int ID_TAB_CHAT     = 6;
+static const int ID_CHAT_SEND    = 7;
+static const int ID_SIGNIN_CHAT  = 8;
+static const int ID_CHAT_MENTION = 9;
+static const int ID_MOD_TOGGLE   = 10;
+static const int ID_BAN_TOGGLE   = 11;
+static const int ID_MESSAGE      = 12;
+static const int ID_FRIEND_ACT   = 13;
+static const int ID_DECLINE      = 14;
 static const int KEY_TAB_CODE    = 9;
 
 #if defined(__EMSCRIPTEN__)
@@ -83,19 +88,43 @@ void PlayersList::renderItem(int i, int x, int y, int h, Tesselator& t) {
 
 	if (isSel) {
 		fill((int)x0, y, (int)x1, y + h, 0x809E684F);
+	} else if (friendsMode && p.friendStatus == 2) {
+		fill((int)x0, y, (int)x1, y + h, 0x28ffd84d);
 	}
 
 	const bool isSelf = !selfName.empty() && ChatMentions::equalsIgnoreCase(p.name, selfName);
-	const int xx = (int)x0 + 24;
+	const int xx = (int)x0 + 20;
 
 	unsigned int nameColor = p.banned ? 0xffff6666
+	                       : (friendsMode && p.friendStatus == 2 ? 0xffffe060
 	                       : (isOwner ? 0xffffe040
 	                       : (isMod ? 0xff55ddff
-	                       : (p.online ? (isSelf ? 0xff80ff80 : 0xffffffff) : 0xffa0a0a0)));
-	unsigned int subColor  = p.online ? 0xffcccc90 : (isMod ? 0xff55aacc : 0xff707070);
+	                       : (p.online ? (isSelf ? 0xff80ff80 : 0xffffffff)
+	                       : (p.friendStatus == 1 ? 0xffd0d0d0 : 0xffa0a0a0)))));
 
-	const bool hasSub = p.online || isMod;
-	int nameY = hasSub ? (y + 6) : (y + 12);
+	std::string subtitle;
+	unsigned int subColor = 0xff707070;
+	if (friendsMode && p.friendStatus == 2) {
+		subtitle = "Wants to be friends";
+		subColor = 0xffffd870;
+	} else if (friendsMode && p.friendStatus == 3) {
+		subtitle = "Friend request sent";
+		subColor = 0xff909090;
+	} else if (p.online) {
+		subtitle = "Playing in " + (p.serverName.empty() ? std::string("a world") : p.serverName);
+		std::string modeLabel = capitalizeMode(p.serverMode);
+		if (!modeLabel.empty()) subtitle += " (" + modeLabel + ")";
+		if (p.locked) subtitle += " - Password";
+		subColor = 0xffcccc90;
+	} else if (isMod) {
+		subtitle = "Moderator";
+		subColor = 0xff55aacc;
+	} else if (friendsMode && p.friendStatus == 1) {
+		subtitle = "Friend";
+		subColor = 0xff70a870;
+	}
+
+	int nameY = !subtitle.empty() ? (y + 6) : (y + 12);
 	int curX = xx;
 	drawString(minecraft->font, p.name, curX, nameY, nameColor);
 	curX += minecraft->font->width(p.name);
@@ -103,42 +132,75 @@ void PlayersList::renderItem(int i, int x, int y, int h, Tesselator& t) {
 		drawString(minecraft->font, " [Mod]", curX, nameY, 0xff44bbdd);
 		curX += minecraft->font->width(" [Mod]");
 	}
+	if (!friendsMode && !isSelf && !p.banned) {
+		if (p.friendStatus == 1) {
+			drawString(minecraft->font, " [Friend]", curX, nameY, 0xff66dd66);
+			curX += minecraft->font->width(" [Friend]");
+		} else if (p.friendStatus == 2) {
+			drawString(minecraft->font, " [Req]", curX, nameY, 0xffffd84d);
+			curX += minecraft->font->width(" [Req]");
+		} else if (p.friendStatus == 3) {
+			drawString(minecraft->font, " [Sent]", curX, nameY, 0xff888888);
+			curX += minecraft->font->width(" [Sent]");
+		}
+	}
 	if (isSelf) {
 		drawString(minecraft->font, " (you)", curX, nameY, 0xffaaaaaa);
 	}
 
-	if (p.online) {
-		std::string subtitle = "Playing in " + (p.serverName.empty() ? std::string("a world") : p.serverName);
-		std::string modeLabel = capitalizeMode(p.serverMode);
-		if (!modeLabel.empty()) subtitle += " (" + modeLabel + ")";
-		if (p.locked) subtitle += " - Password";
+	if (!subtitle.empty()) {
 		drawString(minecraft->font, subtitle, xx, y + 18, subColor);
-	} else if (isMod) {
-		drawString(minecraft->font, "Moderator", xx, y + 18, subColor);
 	}
 
+	const int rightX = (int)x1 - 20;
 	if (p.banned) {
 		std::string badge = "Banned";
 		int bw = minecraft->font->width(badge);
-		drawString(minecraft->font, badge, (int)x1 - 24 - bw, nameY, 0xffff5555);
+		drawString(minecraft->font, badge, rightX - bw, nameY, 0xffff5555);
+	} else if (friendsMode && p.friendStatus == 2) {
+		std::string badge = "Request";
+		int bw = minecraft->font->width(badge);
+		drawString(minecraft->font, badge, rightX - bw, y + 6, 0xffffd84d);
+	} else if (friendsMode && p.friendStatus == 3) {
+		std::string badge = "Pending";
+		int bw = minecraft->font->width(badge);
+		drawString(minecraft->font, badge, rightX - bw, y + 6, 0xff909090);
 	} else if (p.online) {
 		std::string badge = "Online";
 		int bw = minecraft->font->width(badge);
-		drawString(minecraft->font, badge, (int)x1 - 24 - bw, y + 6, 0xff55ff55);
+		drawString(minecraft->font, badge, rightX - bw, y + 6, 0xff55ff55);
+		if (p.dmUnread) {
+			std::string dm = "New DM";
+			int dw = minecraft->font->width(dm);
+			drawString(minecraft->font, dm, rightX - dw, y + 18, 0xff55ffff);
+		}
 	} else {
-		std::string badge = "Offline";
-		int bw = minecraft->font->width(badge);
-		drawString(minecraft->font, badge, (int)x1 - 24 - bw, nameY, 0xff707070);
+		if (p.dmUnread) {
+			std::string dm = "New DM";
+			int dw = minecraft->font->width(dm);
+			drawString(minecraft->font, dm, rightX - dw, y + 6, 0xff55ffff);
+			std::string off = "Offline";
+			int ow = minecraft->font->width(off);
+			drawString(minecraft->font, off, rightX - ow, y + 18, 0xff707070);
+		} else {
+			std::string badge = "Offline";
+			int bw = minecraft->font->width(badge);
+			drawString(minecraft->font, badge, rightX - bw, nameY, 0xff707070);
+		}
 	}
 }
 
 PlayersScreen::PlayersScreen()
 :	bBack(ID_BACK, "Back"),
+	bTabFriends(ID_TAB_FRIENDS, "Friends"),
 	bTabPlayers(ID_TAB_PLAYERS, "Players"),
 	bTabChat(ID_TAB_CHAT, "Chat"),
 	bAccount(ID_ACCOUNT, "Sign in"),
 	bJoin(ID_JOIN, "Join World"),
-	bMod(ID_MOD_TOGGLE, "Make Mod"),
+	bMessage(ID_MESSAGE, "Message"),
+	bFriend(ID_FRIEND_ACT, "Add Friend"),
+	bDecline(ID_DECLINE, "Decline"),
+	bMod(ID_MOD_TOGGLE, "Mod"),
 	bBan(ID_BAN_TOGGLE, "Ban"),
 	bSend(ID_CHAT_SEND, "Send"),
 	bMention(ID_CHAT_MENTION, "@"),
@@ -149,11 +211,13 @@ PlayersScreen::PlayersScreen()
 	_isOwner(false),
 	_isModerator(false),
 	_lastModStatus(0),
+	_lastFriendStatus(0),
 	_modNoticeIsError(false),
 	_modNoticeUntil(0.0),
 	_joining(false),
 	_onlineCount(0),
-	_activeTab(0),
+	_pendingFriendCount(0),
+	_activeTab(1),
 	_lastWrapWidth(0),
 	_chatScroll(0.0f),
 	_chatScrollVel(0.0f),
@@ -169,6 +233,12 @@ PlayersScreen::PlayersScreen()
 	_chatLoadedOnce(false)
 {
 	bJoin.active = false;
+	bMessage.active = false;
+	bMessage.visible = false;
+	bFriend.active = false;
+	bFriend.visible = false;
+	bDecline.active = false;
+	bDecline.visible = false;
 	bMod.active = false;
 	bMod.visible = false;
 	bBan.active = false;
@@ -182,6 +252,7 @@ PlayersScreen::~PlayersScreen()
 	if (minecraft) {
 		minecraft->platform()->stopListingPlayers();
 		minecraft->platform()->stopLobbyChat();
+		minecraft->platform()->closeDm();
 		if (!_joining)
 			minecraft->cancelLocateMultiplayer();
 	}
@@ -191,9 +262,13 @@ PlayersScreen::~PlayersScreen()
 void PlayersScreen::init()
 {
 	buttons.push_back(&bBack);
+	buttons.push_back(&bTabFriends);
 	buttons.push_back(&bTabPlayers);
 	buttons.push_back(&bTabChat);
 	buttons.push_back(&bJoin);
+	buttons.push_back(&bMessage);
+	buttons.push_back(&bFriend);
+	buttons.push_back(&bDecline);
 	buttons.push_back(&bMod);
 	buttons.push_back(&bBan);
 	buttons.push_back(&bSend);
@@ -207,9 +282,9 @@ void PlayersScreen::init()
 		_isModerator = !_isOwner && minecraft->platform()->accountIsModerator();
 		if (!_accountName.empty())
 			bAccount.msg = _accountName;
-		int w = minecraft->font->width(bAccount.msg) + 12;
-		if (w < 46) w = 46;
-		if (w > 84) w = 84;
+		int w = minecraft->font->width(bAccount.msg) + 10;
+		if (w < 42) w = 42;
+		if (w > 74) w = 74;
 		bAccount.width = w;
 		buttons.push_back(&bAccount);
 	}
@@ -221,8 +296,12 @@ void PlayersScreen::init()
 	playersList = new PlayersList(minecraft, width, height);
 	playersList->selfName = _accountName;
 
+	// Default to Friends when signed in, Players when signed out.
+	_activeTab = _accountName.empty() ? 1 : 0;
+
 	_chatLastFrameTime = getTimeS();
 	setTab(_activeTab);
+	refreshDmThreads();
 	refreshPlayers();
 	refreshChat();
 }
@@ -232,48 +311,98 @@ void PlayersScreen::removed()
 	tChatInput.loseFocus(minecraft);
 }
 
+void PlayersScreen::openDmWith(const std::string& peer)
+{
+	if (peer.empty()) return;
+	if (_accountName.empty()) {
+		minecraft->setScreen(new AccountScreen(SCREEN_PLAYERS, SCREEN_PLAYERS));
+		return;
+	}
+	_dmPeer = peer;
+	_lastChatRaw.clear();
+	_chatMessages.clear();
+	_chatLines.clear();
+	_chatScroll = 0.0f;
+	_chatScrollVel = 0.0f;
+	tChatInput.placeholder = "Message " + peer + "...";
+	if (minecraft) minecraft->platform()->openDm(peer);
+	setTab(2);
+	setupPositions();
+	refreshDmThreads();
+	refreshChat();
+}
+
+void PlayersScreen::closeDmConversation()
+{
+	if (_dmPeer.empty()) return;
+	_dmPeer.clear();
+	_lastChatRaw.clear();
+	_chatMessages.clear();
+	_chatLines.clear();
+	_chatScroll = 0.0f;
+	_chatScrollVel = 0.0f;
+	tChatInput.placeholder = "Message everyone...";
+	if (minecraft) {
+		minecraft->platform()->closeDm();
+		minecraft->platform()->markLobbyChatSeen();
+	}
+	setTab(2);
+	setupPositions();
+	refreshChat();
+}
+
 void PlayersScreen::setTab(int tab)
 {
 	const bool wasCompact = isCompactKeyboardScreen();
-	_activeTab = (tab == 1) ? 1 : 0;
+	if (tab < 0 || tab > 2) tab = 1;
+	_activeTab = tab;
 	_chatDragging = false;
 	_chatScrollVel = 0.0f;
 	_mentionChips.clear();
 
 	textBoxes.clear();
-	if (_activeTab == 0) {
+	if (_activeTab == 0 || _activeTab == 1) {
 		tChatInput.loseFocus(minecraft);
-		bJoin.visible = true;
-		bMod.visible = _isOwner;
-		bBan.visible = (_isOwner || _isModerator);
+		if (playersList) {
+			playersList->friendsMode = (_activeTab == 0);
+			playersList->selectedItem = -1;
+			playersList->startSelected = -1;
+		}
 		bSend.visible = false;
 		bSend.active = false;
 		bMention.visible = false;
 		bMention.active = false;
 		bSignInChat.visible = false;
 		bSignInChat.active = false;
+		refreshPlayers();
 		updatePlayerActionButtons();
 	} else {
-		bJoin.visible = false;
-		bJoin.active = false;
-		bMod.visible = false;
-		bMod.active = false;
-		bBan.visible = false;
-		bBan.active = false;
+		bJoin.visible = false;     bJoin.active = false;
+		bMessage.visible = false;  bMessage.active = false;
+		bFriend.visible = false;   bFriend.active = false;
+		bDecline.visible = false;  bDecline.active = false;
+		bMod.visible = false;      bMod.active = false;
+		bBan.visible = false;      bBan.active = false;
 		bool signedIn = !_accountName.empty();
+		bool inDm = !_dmPeer.empty();
 		bSend.visible = signedIn;
 		bSend.active = signedIn;
-		bMention.visible = signedIn;
-		bMention.active = signedIn;
+		bMention.visible = signedIn && !inDm;
+		bMention.active = signedIn && !inDm;
 		bSignInChat.visible = !signedIn;
 		bSignInChat.active = !signedIn;
+		bSignInChat.msg = "Sign in to chat";
 		if (signedIn) {
 			textBoxes.push_back(&tChatInput);
 		} else {
 			tChatInput.loseFocus(minecraft);
 		}
-		if (minecraft) minecraft->platform()->markLobbyChatSeen();
+		if (minecraft && !inDm) minecraft->platform()->markLobbyChatSeen();
 		_chatScroll = 0.0f;
+		tChatInput.placeholder = inDm ? ("Message " + _dmPeer + "...") : "Message everyone...";
+		refreshDmThreads();
+		rebuildDmChips();
+		refreshChat();
 	}
 
 	if (minecraft && wasCompact != isCompactKeyboardScreen() && minecraft->width > 1 && minecraft->height > 1) {
@@ -281,17 +410,145 @@ void PlayersScreen::setTab(int tab)
 	}
 }
 
+void PlayersScreen::layoutBottomActionBar()
+{
+	const int pBarY = height - 26;
+	const int pBarH = 26;
+	const int gap = 2;
+
+	// Hide everything first, then place only visible action buttons cleanly
+	bJoin.x = 0;    bJoin.y = pBarY;    bJoin.width = 0;    bJoin.height = pBarH;
+	bMessage.x = 0; bMessage.y = pBarY; bMessage.width = 0; bMessage.height = pBarH;
+	bFriend.x = 0;  bFriend.y = pBarY;  bFriend.width = 0;  bFriend.height = pBarH;
+	bDecline.x = 0; bDecline.y = pBarY; bDecline.width = 0; bDecline.height = pBarH;
+	bMod.x = 0;     bMod.y = pBarY;     bMod.width = 0;     bMod.height = pBarH;
+	bBan.x = 0;     bBan.y = pBarY;     bBan.width = 0;     bBan.height = pBarH;
+
+	if (_activeTab == 2) return;
+
+	if (_activeTab == 0) {
+		if (_accountName.empty()) {
+			bSignInChat.visible = true;
+			bSignInChat.active = true;
+			bSignInChat.msg = "Sign in to use Friends";
+			bSignInChat.x = 0; bSignInChat.y = pBarY; bSignInChat.width = width; bSignInChat.height = pBarH;
+			bJoin.visible = bMessage.visible = bFriend.visible = bDecline.visible = bMod.visible = bBan.visible = false;
+			return;
+		}
+		bSignInChat.visible = false;
+		bSignInChat.active = false;
+		bMod.visible = false;
+		bBan.visible = false;
+
+		int selStatus = 0;
+		if (playersList && isIndexValid(playersList->selectedItem))
+			selStatus = playersList->entries[playersList->selectedItem].friendStatus;
+
+		if (selStatus == 2) {
+			// Incoming friend request: [ Accept ] [ Decline ]
+			bJoin.visible = false;
+			bMessage.visible = false;
+			bFriend.visible = true;
+			bDecline.visible = true;
+			int w1 = (width - gap) / 2;
+			bFriend.x = 0;        bFriend.width = w1;
+			bDecline.x = w1 + gap; bDecline.width = width - w1 - gap;
+		} else if (selStatus == 3) {
+			// Outgoing request: [ Cancel Request ]
+			bJoin.visible = false;
+			bMessage.visible = false;
+			bDecline.visible = false;
+			bFriend.visible = true;
+			bFriend.x = 0; bFriend.width = width;
+		} else {
+			// Friend (or no selection): [ Join World ] [ Message ] [ Remove ]
+			bDecline.visible = false;
+			bJoin.visible = true;
+			bMessage.visible = true;
+			bFriend.visible = true;
+			int joinW = (width - gap * 2) * 36 / 100;
+			int msgW  = (width - gap * 2) * 36 / 100;
+			int remW  = width - joinW - msgW - gap * 2;
+			bJoin.x = 0;                  bJoin.width = joinW;
+			bMessage.x = joinW + gap;     bMessage.width = msgW;
+			bFriend.x = bMessage.x + msgW + gap; bFriend.width = remW;
+		}
+		return;
+	}
+
+	// Tab 1: Players
+	bSignInChat.visible = false;
+	bSignInChat.active = false;
+	bDecline.visible = false;
+	bJoin.visible = true;
+
+	if (_accountName.empty()) {
+		bMessage.visible = false;
+		bFriend.visible = false;
+		bMod.visible = false;
+		bBan.visible = false;
+		bJoin.x = 0; bJoin.width = width;
+		return;
+	}
+
+	bMessage.visible = true;
+	bFriend.visible = true;
+	if (_isOwner) {
+		bMod.visible = true;
+		bBan.visible = true;
+		int avail = width - gap * 4;
+		int wJoin = avail * 18 / 100;
+		int wMsg  = avail * 16 / 100;
+		int wFr   = avail * 26 / 100;
+		int wMod  = avail * 20 / 100;
+		int wBan  = avail - wJoin - wMsg - wFr - wMod;
+		int cx = 0;
+		bJoin.x = cx;    bJoin.width = wJoin;    cx += wJoin + gap;
+		bMessage.x = cx; bMessage.width = wMsg;  cx += wMsg + gap;
+		bFriend.x = cx;  bFriend.width = wFr;    cx += wFr + gap;
+		bMod.x = cx;     bMod.width = wMod;      cx += wMod + gap;
+		bBan.x = cx;     bBan.width = wBan;
+	} else if (_isModerator) {
+		bMod.visible = false;
+		bBan.visible = true;
+		int avail = width - gap * 3;
+		int wJoin = avail * 24 / 100;
+		int wMsg  = avail * 22 / 100;
+		int wFr   = avail * 30 / 100;
+		int wBan  = avail - wJoin - wMsg - wFr;
+		int cx = 0;
+		bJoin.x = cx;    bJoin.width = wJoin;    cx += wJoin + gap;
+		bMessage.x = cx; bMessage.width = wMsg;  cx += wMsg + gap;
+		bFriend.x = cx;  bFriend.width = wFr;    cx += wFr + gap;
+		bBan.x = cx;     bBan.width = wBan;
+	} else {
+		bMod.visible = false;
+		bBan.visible = false;
+		int avail = width - gap * 2;
+		int wJoin = avail * 34 / 100;
+		int wMsg  = avail * 30 / 100;
+		int wFr   = avail - wJoin - wMsg;
+		bJoin.x = 0;                  bJoin.width = wJoin;
+		bMessage.x = wJoin + gap;     bMessage.width = wMsg;
+		bFriend.x = bMessage.x + wMsg + gap; bFriend.width = wFr;
+	}
+}
+
 void PlayersScreen::setupPositions()
 {
 	const bool compact = (height < 115);
 	const int topH = compact ? 18 : 24;
-	bBack.width = compact ? 38 : 44;
+	bBack.width = compact ? 34 : 40;
 	bBack.height = topH;
 	bBack.x = 0;
 	bBack.y = 0;
 
 	int rightEdge = width;
 	if (_hasAccounts) {
+		int aw = minecraft->font->width(bAccount.msg) + 10;
+		if (aw < 42) aw = 42;
+		if (aw > 74) aw = 74;
+		bAccount.width = aw;
 		bAccount.height = topH;
 		bAccount.x = width - bAccount.width;
 		bAccount.y = 0;
@@ -300,44 +557,20 @@ void PlayersScreen::setupPositions()
 
 	int tabAreaX = bBack.x + bBack.width;
 	int tabAreaW = rightEdge - tabAreaX;
-	if (tabAreaW < 80) tabAreaW = 80;
-	int tabW = tabAreaW / 2;
+	if (tabAreaW < 105) tabAreaW = 105;
+	int t1 = tabAreaW / 3;
+	int t2 = tabAreaW / 3;
+	int t3 = tabAreaW - t1 - t2;
 
-	bTabPlayers.x = tabAreaX;
-	bTabPlayers.y = 0;
-	bTabPlayers.width = tabW;
-	bTabPlayers.height = topH;
+	bTabFriends.x = tabAreaX;          bTabFriends.y = 0; bTabFriends.width = t1; bTabFriends.height = topH;
+	bTabPlayers.x = tabAreaX + t1;     bTabPlayers.y = 0; bTabPlayers.width = t2; bTabPlayers.height = topH;
+	bTabChat.x    = tabAreaX + t1 + t2; bTabChat.y   = 0; bTabChat.width    = t3; bTabChat.height    = topH;
 
-	bTabChat.x = tabAreaX + tabW;
-	bTabChat.y = 0;
-	bTabChat.width = tabAreaW - tabW;
-	bTabChat.height = topH;
 
-	// Players tab bottom bar
-	const int pBarY = height - 26;
-	const int pBarH = 26;
-	if (_isOwner) {
-		int gap = 2;
-		int joinW = (width - gap * 2) * 34 / 100;
-		int modW  = (width - gap * 2) * 36 / 100;
-		int banW  = width - joinW - modW - gap * 2;
-		bJoin.x = 0;                 bJoin.y = pBarY; bJoin.width = joinW; bJoin.height = pBarH;
-		bMod.x  = joinW + gap;       bMod.y  = pBarY; bMod.width  = modW;  bMod.height  = pBarH;
-		bBan.x  = bMod.x + modW + gap; bBan.y = pBarY; bBan.width = banW;  bBan.height  = pBarH;
-	} else if (_isModerator) {
-		int gap = 2;
-		int joinW = (width - gap) * 60 / 100;
-		int banW  = width - joinW - gap;
-		bJoin.x = 0;           bJoin.y = pBarY; bJoin.width = joinW; bJoin.height = pBarH;
-		bBan.x  = joinW + gap; bBan.y  = pBarY; bBan.width  = banW;  bBan.height  = pBarH;
-		bMod.x  = 0;           bMod.y  = pBarY; bMod.width  = 0;     bMod.height  = pBarH;
-	} else {
-		bJoin.width = width; bJoin.height = pBarH; bJoin.x = 0; bJoin.y = pBarY;
-		bMod.width  = 0;     bMod.height  = pBarH; bMod.x  = 0; bMod.y  = pBarY;
-		bBan.width  = 0;     bBan.height  = pBarH; bBan.x  = 0; bBan.y  = pBarY;
-	}
 
-	// Chat tab bottom bar: [ @ ] [ tChatInput ] [ Send ]
+	layoutBottomActionBar();
+
+	// Chat tab bottom bar: [ @ ] [ tChatInput ] [ Send ]  (in DM: [ tChatInput ] [ Send ])
 	const int barH = compact ? 17 : 19;
 	const int barY = height - (compact ? 19 : 23);
 	bMention.width = compact ? 18 : 20;
@@ -350,24 +583,28 @@ void PlayersScreen::setupPositions()
 	bSend.x = width - 4 - bSend.width;
 	bSend.y = barY;
 
-	tChatInput.x = bMention.x + bMention.width + 3;
+	int inputLeft = (!_dmPeer.empty()) ? 4 : (bMention.x + bMention.width + 3);
+	tChatInput.x = inputLeft;
 	tChatInput.y = barY;
 	tChatInput.w = bSend.x - 3 - tChatInput.x;
 	if (tChatInput.w < 60) tChatInput.w = 60;
 	tChatInput.h = barH;
 
-	bSignInChat.width = width - 8;
-	bSignInChat.height = compact ? 18 : 22;
-	bSignInChat.x = 4;
-	bSignInChat.y = height - (compact ? 20 : 24);
+	if (_activeTab == 2) {
+		bSignInChat.width = width - 8;
+		bSignInChat.height = compact ? 18 : 22;
+		bSignInChat.x = 4;
+		bSignInChat.y = height - (compact ? 20 : 24);
+	}
 
+	rebuildDmChips();
 	_lastWrapWidth = 0;
 	rebuildChatLines();
 }
 
 int PlayersScreen::fieldHitAt(int x, int y)
 {
-	if (_activeTab == 1 && !_accountName.empty()) {
+	if (_activeTab == 2 && !_accountName.empty()) {
 		if (tChatInput.isInside(x, y)) return 1;
 		if (bMention.visible && bMention.active &&
 		    x >= bMention.x && y >= bMention.y &&
@@ -385,7 +622,7 @@ int PlayersScreen::fieldHitAt(int x, int y)
 
 bool PlayersScreen::focusFieldAt(int x, int y)
 {
-	if (_activeTab == 1 && !_accountName.empty()) {
+	if (_activeTab == 2 && !_accountName.empty()) {
 		if (tChatInput.isInside(x, y) ||
 		    (bMention.visible && bMention.active &&
 		     x >= bMention.x && y >= bMention.y &&
@@ -408,6 +645,21 @@ bool PlayersScreen::isIndexValid(int index)
 	return playersList && index >= 0 && index < playersList->getNumberOfItems();
 }
 
+static int friendOrderRank(const PlayerDirectoryEntry& e) {
+	if (e.friendStatus == 2) return 0; // incoming requests first
+	if (e.friendStatus == 1 && e.online) return 1; // online friends
+	if (e.friendStatus == 1) return 2; // offline friends
+	return 3; // outgoing pending requests
+}
+
+static bool compareFriendEntries(const PlayerDirectoryEntry& a, const PlayerDirectoryEntry& b) {
+	int ra = friendOrderRank(a);
+	int rb = friendOrderRank(b);
+	if (ra != rb) return ra < rb;
+	if (a.dmUnread != b.dmUnread) return a.dmUnread;
+	return a.name < b.name;
+}
+
 void PlayersScreen::refreshPlayers()
 {
 	if (!playersList) return;
@@ -415,8 +667,9 @@ void PlayersScreen::refreshPlayers()
 	minecraft->raknetInstance->getServerList();
 
 	std::string raw = minecraft->platform()->playerRecords();
-	std::vector<PlayerDirectoryEntry> parsed;
+	std::vector<PlayerDirectoryEntry> allParsed;
 	int online = 0;
+	int pendingIn = 0;
 
 	std::string::size_type pos = 0;
 	while (pos < raw.size()) {
@@ -425,55 +678,62 @@ void PlayersScreen::refreshPlayers()
 		pos = (end == std::string::npos) ? raw.size() : end + 1;
 		if (line.empty()) continue;
 
-		std::string::size_type t1 = line.find('\t');
-		if (t1 == std::string::npos) continue;
-		std::string::size_type t2 = line.find('\t', t1 + 1);
-		if (t2 == std::string::npos) continue;
-		std::string::size_type t3 = line.find('\t', t2 + 1);
-		if (t3 == std::string::npos) continue;
-		std::string::size_type t4 = line.find('\t', t3 + 1);
-		if (t4 == std::string::npos) continue;
-		std::string::size_type t5 = line.find('\t', t4 + 1);
-		if (t5 == std::string::npos) continue;
+		std::vector<std::string> cols;
+		std::string::size_type cpos = 0;
+		while (true) {
+			std::string::size_type tab = line.find('\t', cpos);
+			if (tab == std::string::npos) {
+				cols.push_back(line.substr(cpos));
+				break;
+			}
+			cols.push_back(line.substr(cpos, tab - cpos));
+			cpos = tab + 1;
+		}
+		if (cols.size() < 6) continue;
 
 		PlayerDirectoryEntry e;
-		e.name       = line.substr(0, t1);
-		e.online     = line.substr(t1 + 1, t2 - t1 - 1) == "1";
-		e.serverName = line.substr(t2 + 1, t3 - t2 - 1);
-		e.serverMode = line.substr(t3 + 1, t4 - t3 - 1);
-		e.route      = (unsigned int)strtoul(line.substr(t4 + 1, t5 - t4 - 1).c_str(), NULL, 10);
-		std::string::size_type t6 = line.find('\t', t5 + 1);
-		if (t6 == std::string::npos) {
-			e.locked    = line.substr(t5 + 1) == "1";
-			e.moderator = false;
-			e.banned    = false;
-		} else {
-			e.locked = line.substr(t5 + 1, t6 - t5 - 1) == "1";
-			std::string::size_type t7 = line.find('\t', t6 + 1);
-			if (t7 == std::string::npos) {
-				e.moderator = line.substr(t6 + 1) == "1";
-				e.banned    = false;
-			} else {
-				e.moderator = line.substr(t6 + 1, t7 - t6 - 1) == "1";
-				e.banned    = line.substr(t7 + 1) == "1";
-			}
-		}
+		e.name         = cols[0];
+		e.online       = (cols[1] == "1");
+		e.serverName   = cols[2];
+		e.serverMode   = cols[3];
+		e.route        = (unsigned int)strtoul(cols[4].c_str(), NULL, 10);
+		e.locked       = (cols[5] == "1");
+		e.moderator    = (cols.size() > 6 && cols[6] == "1");
+		e.banned       = (cols.size() > 7 && cols[7] == "1");
+		e.friendStatus = (cols.size() > 8) ? atoi(cols[8].c_str()) : 0;
+		e.dmUnread     = (cols.size() > 9 && cols[9] == "1");
 		if (e.online) online++;
-		parsed.push_back(e);
+		if (e.friendStatus == 2) pendingIn++;
+		allParsed.push_back(e);
+	}
+	_onlineCount = online;
+	int platPending = minecraft->platform()->socialPendingFriendCount();
+	_pendingFriendCount = (pendingIn > platPending) ? pendingIn : platPending;
+
+	std::vector<PlayerDirectoryEntry> shown;
+	if (_activeTab == 0) {
+		if (!_accountName.empty()) {
+			for (unsigned int i = 0; i < allParsed.size(); ++i) {
+				if (allParsed[i].friendStatus != 0 && !allParsed[i].banned)
+					shown.push_back(allParsed[i]);
+			}
+			std::sort(shown.begin(), shown.end(), compareFriendEntries);
+		}
+	} else {
+		shown = allParsed;
 	}
 
 	std::string prevSelectedName;
 	if (isIndexValid(playersList->selectedItem))
 		prevSelectedName = playersList->entries[playersList->selectedItem].name;
 
-	playersList->entries.swap(parsed);
-	_onlineCount = online;
+	playersList->entries = shown;
 
-	playersList->selectedItem = -1;
 	if (!prevSelectedName.empty()) {
-		for (int i = 0; i < (int)playersList->entries.size(); ++i) {
+		playersList->selectedItem = -1;
+		for (unsigned int i = 0; i < playersList->entries.size(); ++i) {
 			if (playersList->entries[i].name == prevSelectedName) {
-				playersList->selectedItem = i;
+				playersList->selectedItem = (int)i;
 				break;
 			}
 		}
@@ -484,71 +744,82 @@ void PlayersScreen::refreshPlayers()
 
 void PlayersScreen::updatePlayerActionButtons()
 {
-	if (_activeTab != 0) return;
-	bJoin.visible = true;
-	bMod.visible = _isOwner;
-	bBan.visible = (_isOwner || _isModerator);
+	layoutBottomActionBar();
 
 	bool canJoin = false;
-	bool canMod = false;
-	bool canBan = false;
-	bMod.msg = "Make Mod";
-	bBan.msg = "Ban";
+	bool canMsg  = false;
+	bool canFriend = false;
+	bool canDecline = false;
+	bool canMod  = false;
+	bool canBan  = false;
+
+	bool shortLabels = (_activeTab == 1 && (_isOwner || _isModerator));
+	bJoin.msg    = shortLabels ? "Join" : "Join World";
+	bMessage.msg = shortLabels ? "DM" : "Message";
+	bFriend.msg  = (_activeTab == 0) ? "Remove" : (shortLabels ? "+Friend" : "Add Friend");
+	bDecline.msg = "Decline";
+	bMod.msg     = "Mod";
+	bBan.msg     = "Ban";
 
 	if (playersList && isIndexValid(playersList->selectedItem)) {
 		const PlayerDirectoryEntry& sel = playersList->entries[playersList->selectedItem];
-		canJoin = sel.online && sel.route != 0 && !sel.banned;
-		const bool selIsOwner = ChatMentions::isOwnerName(sel.name);
-		const bool selIsSelf = !_accountName.empty() && ChatMentions::equalsIgnoreCase(sel.name, _accountName);
-		if (_isOwner && !selIsOwner && !selIsSelf) {
-			bMod.msg = sel.moderator ? "Remove Mod" : "Make Mod";
-			canMod = !sel.banned;
-			bBan.msg = sel.banned ? "Unban" : "Ban";
-			canBan = true;
-		} else if (_isModerator && !selIsOwner && !selIsSelf && !sel.moderator) {
-			bBan.msg = sel.banned ? "Unban" : "Ban";
-			canBan = true;
+		bool isSelf = !_accountName.empty() && ChatMentions::equalsIgnoreCase(sel.name, _accountName);
+		bool targetIsOwner = ChatMentions::isOwnerName(sel.name);
+
+		if (sel.online && sel.route != 0 && !sel.banned) {
+			canJoin = true;
 		}
-	}
-
-	bool busy = minecraft && minecraft->platform()->moderationStatus() == 1;
-	bJoin.active = canJoin;
-	bMod.active  = _isOwner && canMod && !busy;
-	bBan.active  = (_isOwner || _isModerator) && canBan && !busy;
-}
-
-void PlayersScreen::refreshChat()
-{
-	if (!minecraft) return;
-
-	int status = minecraft->platform()->lobbyChatSendStatus();
-	if (status != _lastSendStatus) {
-		_lastSendStatus = status;
-		if (status == 3) {
-			_chatError = minecraft->platform()->lobbyChatSendError();
-			if (_chatError.empty()) _chatError = "Could not send";
-			_chatErrorIsNotice = false;
-			_chatErrorUntil = getTimeS() + 3.5;
-		} else if (status == 2) {
-			std::string notice = minecraft->platform()->lobbyChatSendNotice();
-			if (!notice.empty()) {
-				_chatError = notice;
-				_chatErrorIsNotice = true;
-				_chatErrorUntil = getTimeS() + 3.5;
+		if (!_accountName.empty() && !isSelf && !sel.banned) {
+			canMsg = true;
+			canFriend = true;
+			if (_activeTab == 0) {
+				if (sel.friendStatus == 2) {
+					bFriend.msg = "Accept";
+					canDecline = true;
+				} else if (sel.friendStatus == 3) {
+					bFriend.msg = "Cancel Request";
+				} else {
+					bFriend.msg = "Remove";
+				}
 			} else {
-				_chatError.clear();
+				if (sel.friendStatus == 1)
+					bFriend.msg = "Unfriend";
+				else if (sel.friendStatus == 2)
+					bFriend.msg = "Accept";
+				else if (sel.friendStatus == 3)
+					bFriend.msg = shortLabels ? "Cancel" : "Cancel Req";
+				else
+					bFriend.msg = shortLabels ? "+Friend" : "Add Friend";
 			}
 		}
+		if (_isOwner && !isSelf && !targetIsOwner && !sel.banned) {
+			bMod.msg = sel.moderator ? "Unmod" : "Mod";
+			canMod = true;
+		}
+		if ((_isOwner || _isModerator) && !isSelf && !targetIsOwner && (_isOwner || !sel.moderator)) {
+			bBan.msg = sel.banned ? "Unban" : "Ban";
+			canBan = true;
+		}
 	}
 
-	std::string raw = minecraft->platform()->lobbyChatRecords();
-	if (raw == _lastChatRaw) {
-		if (_activeTab == 1) minecraft->platform()->markLobbyChatSeen();
-		return;
-	}
-	_lastChatRaw = raw;
+	bool modBusy = minecraft && minecraft->platform()->moderationStatus() == 1;
+	bool frBusy  = minecraft && minecraft->platform()->friendActionStatus() == 1;
 
-	std::vector<LobbyChatMessage> parsed;
+	bJoin.active    = canJoin;
+	bMessage.active = canMsg;
+	bFriend.active  = canFriend && !frBusy;
+	bDecline.active = canDecline && !frBusy;
+	bMod.active     = _isOwner && canMod && !modBusy;
+	bBan.active     = (_isOwner || _isModerator) && canBan && !modBusy;
+}
+
+void PlayersScreen::refreshDmThreads()
+{
+	std::string raw = minecraft->platform()->dmThreadRecords();
+	if (raw == _lastDmThreadsRaw) return;
+	_lastDmThreadsRaw = raw;
+	_dmThreads.clear();
+
 	std::string::size_type pos = 0;
 	while (pos < raw.size()) {
 		std::string::size_type end = raw.find('\n', pos);
@@ -556,99 +827,244 @@ void PlayersScreen::refreshChat()
 		pos = (end == std::string::npos) ? raw.size() : end + 1;
 		if (line.empty()) continue;
 
-		std::string::size_type t1 = line.find('\t');
-		if (t1 == std::string::npos) continue;
-		std::string::size_type t2 = line.find('\t', t1 + 1);
-		if (t2 == std::string::npos) continue;
-		std::string::size_type t3 = line.find('\t', t2 + 1);
-		if (t3 == std::string::npos) continue;
-		std::string::size_type t4 = line.find('\t', t3 + 1);
-		if (t4 == std::string::npos) continue;
-
-		LobbyChatMessage m;
-		m.id     = atoi(line.substr(0, t1).c_str());
-		m.user   = line.substr(t1 + 1, t2 - t1 - 1);
-		m.tsSec  = strtoll(line.substr(t2 + 1, t3 - t2 - 1).c_str(), NULL, 10);
-		m.online = line.substr(t3 + 1, t4 - t3 - 1) == "1";
-		std::string::size_type t5 = line.find('\t', t4 + 1);
-		if (t5 == std::string::npos) {
-			m.text      = line.substr(t4 + 1);
-			m.moderator = false;
-		} else {
-			m.text      = line.substr(t4 + 1, t5 - t4 - 1);
-			m.moderator = line.substr(t5 + 1) == "1";
+		std::vector<std::string> cols;
+		std::string::size_type cpos = 0;
+		while (true) {
+			std::string::size_type tab = line.find('\t', cpos);
+			if (tab == std::string::npos) {
+				cols.push_back(line.substr(cpos));
+				break;
+			}
+			cols.push_back(line.substr(cpos, tab - cpos));
+			cpos = tab + 1;
 		}
-		parsed.push_back(m);
+		if (cols.size() < 7) continue;
+		DmThreadEntry e;
+		e.peer      = cols[0];
+		e.online    = (cols[1] == "1");
+		e.moderator = (cols[2] == "1");
+		e.lastId    = atoi(cols[3].c_str());
+		e.lastFrom  = cols[4];
+		e.lastTsSec = strtoll(cols[5].c_str(), NULL, 10);
+		e.unread    = (cols[6] == "1");
+		e.lastText  = (cols.size() > 7) ? cols[7] : "";
+		_dmThreads.push_back(e);
+	}
+	rebuildDmChips();
+}
+
+void PlayersScreen::rebuildDmChips()
+{
+	_dmChips.clear();
+	if (!minecraft || !font) return;
+	if (_dmPeer.empty() && _dmThreads.empty()) return;
+
+	const bool compact = (height < 115);
+	const int px0 = 4;
+	const int py0 = compact ? 19 : 26;
+	const int px1 = width - 4;
+	const int headerH = compact ? 13 : 16;
+	const int chipY = py0 + 1;
+	const int chipH = headerH - 3;
+
+	// Reserve space on the right for status caption
+	int maxRight = px1 - (compact ? 42 : 56);
+	int cx = px0 + 4;
+
+	// Chip 0: Global
+	DmHeaderChip g;
+	g.peer = "";
+	int unreadG = (!_dmPeer.empty()) ? minecraft->platform()->socialUnreadGlobalChatCount() : 0;
+	g.unread = (unreadG > 0);
+	g.active = _dmPeer.empty();
+	g.label = g.unread ? "Global*" : "Global";
+	g.w = font->width(g.label) + 8;
+	g.h = chipH;
+	g.x = cx;
+	g.y = chipY;
+	_dmChips.push_back(g);
+	cx += g.w + 3;
+
+	// Build ordered peer list: active _dmPeer first (if any), then recent threads
+	std::vector<std::string> peers;
+	std::vector<bool> unreads;
+	if (!_dmPeer.empty()) {
+		peers.push_back(_dmPeer);
+		unreads.push_back(false);
+	}
+	for (unsigned int i = 0; i < _dmThreads.size(); ++i) {
+		if (!_dmPeer.empty() && ChatMentions::equalsIgnoreCase(_dmThreads[i].peer, _dmPeer))
+			continue;
+		peers.push_back(_dmThreads[i].peer);
+		unreads.push_back(_dmThreads[i].unread);
 	}
 
-	int maxId = _lastMentionAlertId;
-	bool newMentionMe = false;
-	for (unsigned int i = 0; i < parsed.size(); ++i) {
-		if (parsed[i].id > maxId) maxId = parsed[i].id;
-		if (_chatLoadedOnce && parsed[i].id > _lastMentionAlertId &&
-		    !_accountName.empty() &&
-		    !ChatMentions::equalsIgnoreCase(parsed[i].user, _accountName) &&
-		    ChatMentions::containsMentionOf(parsed[i].text, _accountName)) {
-			newMentionMe = true;
+	for (unsigned int i = 0; i < peers.size(); ++i) {
+		DmHeaderChip c;
+		c.peer = peers[i];
+		c.active = (!_dmPeer.empty() && ChatMentions::equalsIgnoreCase(peers[i], _dmPeer));
+		c.unread = !c.active && unreads[i];
+		std::string shortName = peers[i];
+		if ((int)shortName.size() > 11) shortName = shortName.substr(0, 10) + ".";
+		c.label = c.unread ? (shortName + "*") : shortName;
+		c.w = font->width(c.label) + 8;
+		if (cx + c.w > maxRight && _dmChips.size() >= 2) break;
+		c.h = chipH;
+		c.x = cx;
+		c.y = chipY;
+		_dmChips.push_back(c);
+		cx += c.w + 3;
+	}
+}
+
+void PlayersScreen::refreshChat()
+{
+	const bool inDm = !_dmPeer.empty();
+	std::string raw = inDm ? minecraft->platform()->dmMessageRecords()
+	                       : minecraft->platform()->lobbyChatRecords();
+
+	int status = minecraft->platform()->lobbyChatSendStatus();
+	if (status != _lastSendStatus) {
+		_lastSendStatus = status;
+		if (status == 2) {
+			tChatInput.text.clear();
+			_chatScroll = 0.0f;
+			_chatScrollVel = 0.0f;
+			std::string notice = minecraft->platform()->lobbyChatSendNotice();
+			if (!notice.empty()) {
+				_chatError = notice;
+				_chatErrorIsNotice = true;
+				_chatErrorUntil = getTimeS() + 3.5;
+			} else {
+				_chatError.clear();
+				_chatErrorIsNotice = false;
+			}
+#if defined(__EMSCRIPTEN__)
+			mcpe_notify_keyboard_sync();
+#endif
+		} else if (status == 3) {
+			_chatError = minecraft->platform()->lobbyChatSendError();
+			_chatErrorIsNotice = false;
+			if (_chatError.empty()) _chatError = "Could not send";
+			_chatErrorUntil = getTimeS() + 3.0;
 		}
 	}
-	_lastMentionAlertId = maxId;
-	_chatLoadedOnce = true;
-	if (newMentionMe && minecraft && minecraft->soundEngine) {
-		minecraft->soundEngine->playUI("random.pop", 0.75f, 1.25f);
-	}
 
-	bool wasNearBottom = (_chatScroll < 14.0f);
-	_chatMessages.swap(parsed);
-	rebuildChatLines();
-	if (wasNearBottom) _chatScroll = 0.0f;
-	if (_activeTab == 1) minecraft->platform()->markLobbyChatSeen();
+	if (raw != _lastChatRaw) {
+		_lastChatRaw = raw;
+		_chatMessages.clear();
+
+		std::string::size_type pos = 0;
+		while (pos < raw.size()) {
+			std::string::size_type end = raw.find('\n', pos);
+			std::string line = raw.substr(pos, end == std::string::npos ? std::string::npos : end - pos);
+			pos = (end == std::string::npos) ? raw.size() : end + 1;
+			if (line.empty()) continue;
+
+			std::string::size_type t1 = line.find('\t');
+			if (t1 == std::string::npos) continue;
+			std::string::size_type t2 = line.find('\t', t1 + 1);
+			if (t2 == std::string::npos) continue;
+			std::string::size_type t3 = line.find('\t', t2 + 1);
+			if (t3 == std::string::npos) continue;
+			std::string::size_type t4 = line.find('\t', t3 + 1);
+			if (t4 == std::string::npos) continue;
+
+			LobbyChatMessage m;
+			m.id     = atoi(line.substr(0, t1).c_str());
+			m.user   = line.substr(t1 + 1, t2 - t1 - 1);
+			m.tsSec  = strtoll(line.substr(t2 + 1, t3 - t2 - 1).c_str(), NULL, 10);
+			m.online = line.substr(t3 + 1, t4 - t3 - 1) == "1";
+			std::string::size_type t5 = line.find('\t', t4 + 1);
+			if (t5 == std::string::npos) {
+				m.text = line.substr(t4 + 1);
+				m.moderator = false;
+			} else {
+				m.text = line.substr(t4 + 1, t5 - t4 - 1);
+				m.moderator = line.substr(t5 + 1) == "1";
+			}
+			_chatMessages.push_back(m);
+		}
+
+		// Ping on a newly arrived @mention in Global Chat
+		if (!inDm && !_accountName.empty()) {
+			int maxId = _lastMentionAlertId;
+			bool newlyMentioned = false;
+			for (unsigned int i = 0; i < _chatMessages.size(); ++i) {
+				const LobbyChatMessage& m = _chatMessages[i];
+				if (m.id > maxId) maxId = m.id;
+				if (_chatLoadedOnce && m.id > _lastMentionAlertId &&
+				    !ChatMentions::equalsIgnoreCase(m.user, _accountName) &&
+				    ChatMentions::containsMentionOf(m.text, _accountName)) {
+					newlyMentioned = true;
+				}
+			}
+			_lastMentionAlertId = maxId;
+			_chatLoadedOnce = true;
+			if (newlyMentioned && minecraft && minecraft->soundEngine) {
+				minecraft->soundEngine->playUI("random.pop", 0.9f, 1.35f);
+			}
+		}
+
+		rebuildChatLines();
+		if (_activeTab == 2 && !inDm) {
+			minecraft->platform()->markLobbyChatSeen();
+		}
+	}
 }
 
 void PlayersScreen::rebuildChatLines()
 {
-	if (!minecraft || !minecraft->font) return;
-	int panelW = width - 16;
-	if (panelW < 80) panelW = 80;
-	_lastWrapWidth = panelW;
 	_chatLines.clear();
+	if (!minecraft || !font) return;
 
-	Font* f = minecraft->font;
+	int availW = width - 24;
+	if (availW < 80) availW = 80;
+	_lastWrapWidth = availW;
+	const bool inDm = !_dmPeer.empty();
+
 	for (unsigned int i = 0; i < _chatMessages.size(); ++i) {
 		const LobbyChatMessage& m = _chatMessages[i];
+		const bool isSelf = !_accountName.empty() && ChatMentions::equalsIgnoreCase(m.user, _accountName);
+		const bool isOwner = ChatMentions::isOwnerName(m.user);
+		const bool isMod = !isOwner && m.moderator;
+		const bool mentionsSelf = !inDm && !_accountName.empty() && !isSelf && ChatMentions::containsMentionOf(m.text, _accountName);
+		std::string prefix = (inDm && isSelf) ? "You: " : (m.user + ": ");
+		unsigned int userColor = isSelf ? 0xff80ff80
+		                       : (isOwner ? 0xffffe040
+		                       : (isMod ? 0xff55ddff
+		                       : (m.online ? 0xffffd860 : 0xffb8b8b8)));
 		std::string age = formatRelativeAge(m.tsSec);
-		int ageW = age.empty() ? 0 : (f->width(age) + 6);
-		bool isOwner = ChatMentions::isOwnerName(m.user);
-		std::string prefix = m.user + ": ";
-		int prefixW = f->width(prefix);
+		int ageReserve = age.empty() ? 0 : (font->width(age) + 8);
 
-		bool isSelf = (!_accountName.empty() && ChatMentions::equalsIgnoreCase(m.user, _accountName));
-		bool mentionsSelf = (!_accountName.empty() && ChatMentions::containsMentionOf(m.text, _accountName));
-		unsigned int uColor = isOwner ? 0xffffe040 : (m.moderator ? 0xff55ddff : (isSelf ? 0xff80ff80 : (m.online ? 0xfff0f0f0 : 0xffaaaaaa)));
+		int prefixW = font->width(prefix);
+		int firstLineMax = availW - prefixW - ageReserve;
+		if (firstLineMax < 40) firstLineMax = 40;
+		int contLineMax = availW - 6;
 
-		std::string rest = m.text;
+		std::string rem = m.text;
 		bool first = true;
-		while (!rest.empty() || first) {
-			int avail = first ? (panelW - prefixW - ageW) : (panelW - 8);
-			if (avail < 36) avail = 36;
-
-			std::string chunk;
-			if (f->width(rest) <= avail) {
-				chunk = rest;
-				rest.clear();
+		while (!rem.empty() || first) {
+			int maxW = first ? firstLineMax : contLineMax;
+			std::string part;
+			if (font->width(rem) <= maxW) {
+				part = rem;
+				rem.clear();
 			} else {
-				unsigned int cut = 1;
-				unsigned int lastSpace = 0;
-				while (cut < rest.size() && f->width(rest.substr(0, cut + 1)) <= avail) {
-					if (rest[cut] == ' ') lastSpace = cut;
+				std::string::size_type cut = 0;
+				std::string::size_type lastSpace = std::string::npos;
+				while (cut < rem.size()) {
+					if (rem[cut] == ' ') lastSpace = cut;
+					if (font->width(rem.substr(0, cut + 1)) > maxW) break;
 					cut++;
 				}
-				if (lastSpace > 0) {
-					chunk = rest.substr(0, lastSpace);
-					rest = rest.substr(lastSpace + 1);
+				if (cut == 0) cut = 1;
+				if (lastSpace != std::string::npos && lastSpace > 0) {
+					part = rem.substr(0, lastSpace);
+					rem = rem.substr(lastSpace + 1);
 				} else {
-					chunk = rest.substr(0, cut);
-					rest = rest.substr(cut);
+					part = rem.substr(0, cut);
+					rem = rem.substr(cut);
 				}
 			}
 
@@ -657,11 +1073,12 @@ void PlayersScreen::rebuildChatLines()
 			wl.mentionsSelf = mentionsSelf;
 			wl.isOwner = isOwner;
 			wl.user = first ? prefix : "";
-			wl.userColor = uColor;
-			wl.body = chunk;
+			wl.userColor = userColor;
+			wl.body = part;
 			wl.age = first ? age : "";
 			_chatLines.push_back(wl);
 			first = false;
+			if (_chatLines.size() > 600) break;
 		}
 	}
 }
@@ -672,34 +1089,30 @@ void PlayersScreen::submitChat()
 		minecraft->setScreen(new AccountScreen(SCREEN_PLAYERS, SCREEN_PLAYERS));
 		return;
 	}
-	std::string msg = tChatInput.text;
-	while (!msg.empty() && msg[0] == ' ') msg.erase(0, 1);
-	while (!msg.empty() && msg[msg.size() - 1] == ' ') msg.erase(msg.size() - 1, 1);
-	if (msg.empty()) return;
+	if (minecraft->platform()->lobbyChatSendStatus() == 1) return;
 
-	minecraft->platform()->sendLobbyChat(msg);
-	tChatInput.text.clear();
-	_mentionChips.clear();
-#if defined(__EMSCRIPTEN__)
-	mcpe_notify_keyboard_sync();
-#endif
-	_chatScroll = 0.0f;
-	_chatScrollVel = 0.0f;
-	minecraft->soundEngine->playUI("random.click", 1, 1);
+	std::string text = tChatInput.text;
+	std::string::size_type a = text.find_first_not_of(" \t\r\n");
+	if (a == std::string::npos) return;
+	std::string::size_type b = text.find_last_not_of(" \t\r\n");
+	text = text.substr(a, b - a + 1);
+	if (text.empty()) return;
+
+	if (!_dmPeer.empty()) {
+		minecraft->platform()->sendDm(_dmPeer, text);
+	} else {
+		minecraft->platform()->sendLobbyChat(text);
+	}
 }
 
 void PlayersScreen::updateMentionChips()
 {
 	_mentionChips.clear();
-	_mentionStripY = 0;
-	_mentionStripH = 0;
-	if (_activeTab != 1 || _accountName.empty() || !tChatInput.focused || !minecraft || !minecraft->font)
-		return;
+	if (_activeTab != 2 || !_dmPeer.empty() || !tChatInput.focused || _accountName.empty() || !minecraft || !font) return;
 
 	std::string::size_type atPos = 0;
 	std::string prefix;
-	if (!ChatMentions::findActiveMention(tChatInput.text, atPos, prefix))
-		return;
+	if (!ChatMentions::findActiveMention(tChatInput.text, atPos, prefix)) return;
 
 	std::vector<std::string> onlinePool;
 	std::vector<std::string> otherPool;
@@ -709,12 +1122,9 @@ void PlayersScreen::updateMentionChips()
 				onlinePool.push_back(playersList->entries[i].name);
 		}
 	}
-	// Recent chat participants (newest first) come right after online players
 	for (int i = (int)_chatMessages.size() - 1; i >= 0; --i) {
-		if (_chatMessages[i].online)
-			onlinePool.push_back(_chatMessages[i].user);
-		else
-			otherPool.push_back(_chatMessages[i].user);
+		if (_chatMessages[i].online) onlinePool.push_back(_chatMessages[i].user);
+		else otherPool.push_back(_chatMessages[i].user);
 	}
 	if (playersList) {
 		for (unsigned int i = 0; i < playersList->entries.size(); ++i) {
@@ -780,6 +1190,10 @@ void PlayersScreen::tick()
 			_isModerator = nowMod;
 			bAccount.msg = _accountName.empty() ? "Sign in" : _accountName;
 			if (playersList) playersList->selfName = _accountName;
+			if (_accountName.empty() && !_dmPeer.empty()) {
+				_dmPeer.clear();
+				minecraft->platform()->closeDm();
+			}
 			setTab(_activeTab);
 			setupPositions();
 		}
@@ -797,18 +1211,39 @@ void PlayersScreen::tick()
 		}
 	}
 
+	int fStatus = minecraft->platform()->friendActionStatus();
+	if (fStatus != _lastFriendStatus) {
+		_lastFriendStatus = fStatus;
+		if (fStatus == 2 || fStatus == 3) {
+			_modNotice = minecraft->platform()->friendActionMessage();
+			_modNoticeIsError = (fStatus == 3);
+			_modNoticeUntil = getTimeS() + 3.5;
+			minecraft->platform()->clearFriendActionStatus();
+			_lastFriendStatus = 0;
+		}
+	}
+
+	refreshDmThreads();
 	refreshPlayers();
 	refreshChat();
 
-	// Keep tab labels fresh with online & unread counts
+	// Keep tab labels crisp with zero clutter
 	char buf[48];
+	if (_pendingFriendCount > 0)
+		snprintf(buf, sizeof(buf), "Friends (%d)", _pendingFriendCount);
+	else
+		snprintf(buf, sizeof(buf), "Friends");
+	bTabFriends.msg = buf;
+
 	if (_onlineCount > 0)
 		snprintf(buf, sizeof(buf), "Players (%d)", _onlineCount);
 	else
 		snprintf(buf, sizeof(buf), "Players");
 	bTabPlayers.msg = buf;
 
-	int unread = (_activeTab == 0) ? minecraft->platform()->socialUnreadChatCount() : 0;
+	int unreadG = (_activeTab == 2 && _dmPeer.empty()) ? 0 : minecraft->platform()->socialUnreadGlobalChatCount();
+	int unreadD = minecraft->platform()->socialUnreadDmCount();
+	int unread = unreadG + unreadD;
 	if (unread > 9)
 		snprintf(buf, sizeof(buf), "Chat (9+)");
 	else if (unread > 0)
@@ -817,13 +1252,28 @@ void PlayersScreen::tick()
 		snprintf(buf, sizeof(buf), "Chat");
 	bTabChat.msg = buf;
 
-	if (_activeTab == 0 && playersList)
+	if ((_activeTab == 0 || _activeTab == 1) && playersList)
 		playersList->tick();
 }
 
 void PlayersScreen::mouseClicked(int x, int y, int buttonNum)
 {
-	if (_activeTab == 1 && buttonNum == MouseAction::ACTION_LEFT) {
+	if (_activeTab == 2 && buttonNum == MouseAction::ACTION_LEFT) {
+		// Check inline DM/Global chips inside the chat header strip
+		for (unsigned int i = 0; i < _dmChips.size(); ++i) {
+			const DmHeaderChip& c = _dmChips[i];
+			if (x >= c.x && y >= c.y && x < c.x + c.w && y < c.y + c.h) {
+				if (minecraft && minecraft->soundEngine)
+					minecraft->soundEngine->playUI("random.click", 1, 1);
+				if (c.peer.empty()) {
+					closeDmConversation();
+				} else {
+					openDmWith(c.peer);
+				}
+				return;
+			}
+		}
+
 		updateMentionChips();
 		for (unsigned int i = 0; i < _mentionChips.size(); ++i) {
 			const ChatMentions::MentionChip& c = _mentionChips[i];
@@ -839,7 +1289,6 @@ void PlayersScreen::mouseClicked(int x, int y, int buttonNum)
 			_chatDragging = true;
 			_chatDragLastY = y;
 			_chatScrollVel = 0.0f;
-			// Clicking the message list blurs the text box cleanly on touch
 			tChatInput.loseFocus(minecraft);
 			return;
 		}
@@ -858,12 +1307,11 @@ void PlayersScreen::mouseReleased(int x, int y, int buttonNum)
 
 void PlayersScreen::mouseWheel(int x, int y, int dy)
 {
-	if (_activeTab == 0) {
+	if (_activeTab == 0 || _activeTab == 1) {
 		if (playersList) playersList->handleWheel(x, y, dy);
 	} else {
 		if (dy > 6) dy = 6;
 		if (dy < -6) dy = -6;
-		// Scrolling wheel UP (dy > 0) scrolls up into older chat history
 		_chatScroll += (float)dy * 12.0f;
 		_chatScrollVel += (float)dy * 140.0f;
 	}
@@ -871,7 +1319,7 @@ void PlayersScreen::mouseWheel(int x, int y, int dy)
 
 void PlayersScreen::keyPressed(int eventKey)
 {
-	if (_activeTab == 1 && tChatInput.focused) {
+	if (_activeTab == 2 && tChatInput.focused) {
 		if (eventKey == Keyboard::KEY_RETURN) {
 			submitChat();
 			return;
@@ -893,12 +1341,16 @@ void PlayersScreen::buttonClicked(Button* button)
 		minecraft->screenChooser.setScreen(SCREEN_STARTMENU);
 		return;
 	}
-	if (button->id == ID_TAB_PLAYERS) {
+	if (button->id == ID_TAB_FRIENDS) {
 		setTab(0);
 		return;
 	}
-	if (button->id == ID_TAB_CHAT) {
+	if (button->id == ID_TAB_PLAYERS) {
 		setTab(1);
+		return;
+	}
+	if (button->id == ID_TAB_CHAT) {
+		setTab(2);
 		return;
 	}
 	if (_hasAccounts && button->id == ID_ACCOUNT) {
@@ -936,7 +1388,37 @@ void PlayersScreen::buttonClicked(Button* button)
 		return;
 	}
 
-	if (button->id == ID_MOD_TOGGLE && _activeTab == 0 && _isOwner && playersList && isIndexValid(playersList->selectedItem)) {
+	if (button->id == ID_MESSAGE && (_activeTab == 0 || _activeTab == 1) && playersList && isIndexValid(playersList->selectedItem)) {
+		const PlayerDirectoryEntry& sel = playersList->entries[playersList->selectedItem];
+		if (!sel.banned && !ChatMentions::equalsIgnoreCase(sel.name, _accountName)) {
+			openDmWith(sel.name);
+		}
+		return;
+	}
+
+	if (button->id == ID_FRIEND_ACT && (_activeTab == 0 || _activeTab == 1) && playersList && isIndexValid(playersList->selectedItem)) {
+		const PlayerDirectoryEntry& sel = playersList->entries[playersList->selectedItem];
+		if (!sel.banned && !ChatMentions::equalsIgnoreCase(sel.name, _accountName)) {
+			std::string act = "add";
+			if (sel.friendStatus == 1) act = "remove";
+			else if (sel.friendStatus == 2) act = "accept";
+			else if (sel.friendStatus == 3) act = "cancel";
+			minecraft->platform()->friendAction(act, sel.name);
+			updatePlayerActionButtons();
+		}
+		return;
+	}
+
+	if (button->id == ID_DECLINE && _activeTab == 0 && playersList && isIndexValid(playersList->selectedItem)) {
+		const PlayerDirectoryEntry& sel = playersList->entries[playersList->selectedItem];
+		if (sel.friendStatus == 2) {
+			minecraft->platform()->friendAction("decline", sel.name);
+			updatePlayerActionButtons();
+		}
+		return;
+	}
+
+	if (button->id == ID_MOD_TOGGLE && _activeTab == 1 && _isOwner && playersList && isIndexValid(playersList->selectedItem)) {
 		const PlayerDirectoryEntry& sel = playersList->entries[playersList->selectedItem];
 		if (!ChatMentions::isOwnerName(sel.name) && !sel.banned) {
 			minecraft->platform()->moderatePlayer(sel.moderator ? "unmod" : "mod", sel.name);
@@ -944,7 +1426,7 @@ void PlayersScreen::buttonClicked(Button* button)
 		}
 		return;
 	}
-	if (button->id == ID_BAN_TOGGLE && _activeTab == 0 && (_isOwner || _isModerator) && playersList && isIndexValid(playersList->selectedItem)) {
+	if (button->id == ID_BAN_TOGGLE && _activeTab == 1 && (_isOwner || _isModerator) && playersList && isIndexValid(playersList->selectedItem)) {
 		const PlayerDirectoryEntry& sel = playersList->entries[playersList->selectedItem];
 		if (!ChatMentions::isOwnerName(sel.name) && (_isOwner || !sel.moderator)) {
 			minecraft->platform()->moderatePlayer(sel.banned ? "unban" : "ban", sel.name);
@@ -953,7 +1435,7 @@ void PlayersScreen::buttonClicked(Button* button)
 		return;
 	}
 
-	if (button->id == ID_JOIN && _activeTab == 0 && isIndexValid(playersList->selectedItem)) {
+	if (button->id == ID_JOIN && (_activeTab == 0 || _activeTab == 1) && isIndexValid(playersList->selectedItem)) {
 		const PlayerDirectoryEntry& sel = playersList->entries[playersList->selectedItem];
 		if (!sel.online || sel.route == 0) return;
 
@@ -997,7 +1479,6 @@ bool PlayersScreen::handleBackEvent(bool isDown)
 
 void PlayersScreen::renderChatPanel(int xm, int ym)
 {
-	(void)xm;
 	double now = getTimeS();
 	float dt = (float)(now - _chatLastFrameTime);
 	_chatLastFrameTime = now;
@@ -1005,11 +1486,12 @@ void PlayersScreen::renderChatPanel(int xm, int ym)
 	if (dt > 0.1f) dt = 0.1f;
 
 	const bool compact = (height < 115);
+	const bool inDm = !_dmPeer.empty();
 	const int px0 = 4;
 	const int py0 = compact ? 19 : 26;
 	const int px1 = width - 4;
 	const int py1 = compact ? (height - 21) : (height - 26);
-	const int headerH = compact ? 12 : 15;
+	const int headerH = compact ? 13 : 16;
 	const int lineH = compact ? 10 : 11;
 	const int listTop = py0 + headerH;
 	const int listBot = py1 - 2;
@@ -1040,11 +1522,50 @@ void PlayersScreen::renderChatPanel(int xm, int ym)
 	fill(px0 - 1, py0 - 1, px1 + 1, py1 + 1, 0xff5a5a5a);
 	fill(px0, py0, px1, py1, 0xb8101010);
 
-	// Subtle top status strip inside chat well
-	const int hdrY = py0 + (compact ? 2 : 3);
-	drawString(font, "Global Chat", px0 + 6, hdrY, 0xffffd860);
+	// Top status strip inside chat well: either plain "Global Chat" (0 DM threads)
+	// or slim conversation chips [Global] [peer] right inside the same 16px strip.
+	rebuildDmChips();
+	const int hdrY = py0 + (compact ? 2 : 4);
+	if (_dmChips.empty()) {
+		drawString(font, "Global Chat", px0 + 6, hdrY, 0xffffd860);
+	} else {
+		for (unsigned int i = 0; i < _dmChips.size(); ++i) {
+			const DmHeaderChip& c = _dmChips[i];
+			bool hov = (xm >= c.x && ym >= c.y && xm < c.x + c.w && ym < c.y + c.h);
+			unsigned int border = c.active ? (c.peer.empty() ? 0xffffd84d : 0xff55ffff)
+			                    : (c.unread ? 0xff55dddd : (hov ? 0xff888888 : 0xff4a4a4a));
+			unsigned int bg     = c.active ? (c.peer.empty() ? 0xff343020 : 0xff163238)
+			                    : (hov ? 0xff333333 : 0xff222222);
+			unsigned int txtCol = c.active ? (c.peer.empty() ? 0xffffe060 : 0xff77ffff)
+			                    : (c.unread ? 0xff66ffff : 0xffcccccc);
+			fill(c.x, c.y, c.x + c.w, c.y + c.h, border);
+			fill(c.x + 1, c.y + 1, c.x + c.w - 1, c.y + c.h - 1, bg);
+			drawString(font, c.label, c.x + 4, c.y + (compact ? 1 : 2), txtCol);
+		}
+	}
+
+	// Right-aligned live status
 	char obuf[32];
-	if (_onlineCount > 0) {
+	if (inDm) {
+		bool peerOn = false;
+		for (unsigned int i = 0; i < _dmThreads.size(); ++i) {
+			if (ChatMentions::equalsIgnoreCase(_dmThreads[i].peer, _dmPeer)) {
+				peerOn = _dmThreads[i].online;
+				break;
+			}
+		}
+		if (!peerOn && playersList) {
+			for (unsigned int i = 0; i < playersList->entries.size(); ++i) {
+				if (ChatMentions::equalsIgnoreCase(playersList->entries[i].name, _dmPeer)) {
+					peerOn = playersList->entries[i].online;
+					break;
+				}
+			}
+		}
+		const char* lbl = peerOn ? "Online" : "Offline";
+		int ow = font->width(lbl);
+		drawString(font, lbl, px1 - 6 - ow, hdrY, peerOn ? 0xff55ff55 : 0xff888888);
+	} else if (_onlineCount > 0) {
 		snprintf(obuf, sizeof(obuf), "%d online", _onlineCount);
 		int ow = font->width(obuf);
 		drawString(font, obuf, px1 - 6 - ow, hdrY, 0xff55ff55);
@@ -1053,10 +1574,11 @@ void PlayersScreen::renderChatPanel(int xm, int ym)
 		int ow = font->width(obuf);
 		drawString(font, obuf, px1 - 6 - ow, hdrY, 0xff888888);
 	}
-	fill(px0 + 2, py0 + headerH - 2, px1 - 2, py0 + headerH - 1, 0x60ffffff);
+	fill(px0 + 2, py0 + headerH - 1, px1 - 2, py0 + headerH, 0x60ffffff);
 
 	if (_chatLines.empty()) {
-		drawCenteredString(font, "No messages yet. Say hi!", width / 2, (listTop + listBot) / 2 - 4, 0xff999999);
+		std::string emptyMsg = inDm ? ("Direct messages with " + _dmPeer + ". Say hi!") : "No messages yet. Say hi!";
+		drawCenteredString(font, emptyMsg, width / 2, (listTop + listBot) / 2 - 4, 0xff999999);
 	} else {
 		int startY = listBot - totalH + (int)_chatScroll;
 		if (totalH < viewH) startY = listTop + 2;
@@ -1082,7 +1604,6 @@ void PlayersScreen::renderChatPanel(int xm, int ym)
 			}
 		}
 
-		// Subtle scrollbar indicator when scrollable
 		if (maxScroll > 1.0f) {
 			int barTrackH = viewH - 4;
 			int thumbH = (int)(barTrackH * ((float)viewH / (float)totalH));
@@ -1101,7 +1622,7 @@ void PlayersScreen::renderChatPanel(int xm, int ym)
 		drawCenteredString(font, _chatError, width / 2, ey + 2, _chatErrorIsNotice ? 0xff77ff99 : 0xffff7777);
 	}
 
-	// Native @mention picker strip right above the chat bar
+	// Native @mention picker strip right above the chat bar (Global Chat only)
 	updateMentionChips();
 	if (!_mentionChips.empty()) {
 		fill(px0 - 1, _mentionStripY - 1, px1 + 1, _mentionStripY + _mentionStripH + 1, 0xff7a7a7a);
@@ -1123,7 +1644,7 @@ void PlayersScreen::render(int xm, int ym, float a)
 {
 	renderBackground();
 
-	if (_activeTab == 0) {
+	if (_activeTab == 0 || _activeTab == 1) {
 		if (playersList) playersList->render(xm, ym, a);
 	} else {
 		renderChatPanel(xm, ym);
@@ -1131,12 +1652,13 @@ void PlayersScreen::render(int xm, int ym, float a)
 
 	Screen::render(xm, ym, a);
 
-	// Crisp native gold underline on the active tab so it reads at a glance
-	const Touch::TButton& activeBtn = (_activeTab == 0) ? bTabPlayers : bTabChat;
+	// Crisp native gold underline on the active tab
+	const Touch::TButton& activeBtn = (_activeTab == 0) ? bTabFriends
+	                                : ((_activeTab == 1) ? bTabPlayers : bTabChat);
 	fill(activeBtn.x + 2, activeBtn.y + activeBtn.height - 2,
 	     activeBtn.x + activeBtn.width - 2, activeBtn.y + activeBtn.height, 0xffffd84d);
 
-	if (_activeTab == 0 && !_modNotice.empty() && getTimeS() < _modNoticeUntil) {
+	if ((_activeTab == 0 || _activeTab == 1) && !_modNotice.empty() && getTimeS() < _modNoticeUntil) {
 		int nw = font->width(_modNotice) + 12;
 		int nx = (width - nw) / 2;
 		int ny = height - 41;
@@ -1145,6 +1667,13 @@ void PlayersScreen::render(int xm, int ym, float a)
 	}
 
 	if (_activeTab == 0 && playersList && playersList->entries.empty()) {
+		if (_accountName.empty()) {
+			drawCenteredString(font, "Sign in to add friends & send DMs", width / 2, height / 2 - 4, 0xffa0a0a0);
+		} else {
+			drawCenteredString(font, "No friends yet", width / 2, height / 2 - 10, 0xffcccccc);
+			drawCenteredString(font, "Open Players to add friends or send a DM", width / 2, height / 2 + 4, 0xff888888);
+		}
+	} else if (_activeTab == 1 && playersList && playersList->entries.empty()) {
 		drawCenteredString(font, "No players yet", width / 2, height / 2 - 4, 0xffa0a0a0);
 	}
 }

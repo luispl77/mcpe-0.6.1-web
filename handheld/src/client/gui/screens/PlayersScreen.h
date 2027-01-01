@@ -19,6 +19,8 @@ struct PlayerDirectoryEntry
 	bool locked;
 	bool moderator;
 	bool banned;
+	int friendStatus; // 0 = none, 1 = friend, 2 = incoming request, 3 = outgoing request
+	bool dmUnread;
 };
 
 struct LobbyChatMessage
@@ -29,6 +31,27 @@ struct LobbyChatMessage
 	bool online;
 	bool moderator;
 	std::string text;
+};
+
+struct DmThreadEntry
+{
+	std::string peer;
+	bool online;
+	bool moderator;
+	int lastId;
+	std::string lastFrom;
+	long long lastTsSec;
+	bool unread;
+	std::string lastText;
+};
+
+struct DmHeaderChip
+{
+	std::string peer; // empty = Global Chat
+	std::string label;
+	bool active;
+	bool unread;
+	int x, y, w, h;
 };
 
 struct ChatWrappedLine
@@ -48,13 +71,15 @@ public:
 	PlayersList(Minecraft* mc, int width, int height)
 	:	RolledSelectionListV(mc, width, height, 0, width, 26, height - 28, 34),
 		selectedItem(-1),
-		startSelected(-1)
+		startSelected(-1),
+		friendsMode(false)
 	{}
 
 	std::vector<PlayerDirectoryEntry> entries;
 	std::string selfName;
 	int selectedItem;
 	int startSelected;
+	bool friendsMode;
 
 	virtual int getNumberOfItems() { return (int)entries.size(); }
 
@@ -88,29 +113,38 @@ public:
 	virtual void keyPressed(int eventKey);
 	virtual bool handleBackEvent(bool isDown);
 	virtual bool isInGameScreen();
-	virtual bool isChatScreen() { return _activeTab == 1; }
-	virtual bool isCompactKeyboardScreen() { return _activeTab == 1; }
+	virtual bool isChatScreen() { return _activeTab == 2; }
+	virtual bool isCompactKeyboardScreen() { return _activeTab == 2; }
 	virtual int fieldHitAt(int x, int y);
 	virtual bool focusFieldAt(int x, int y);
 	virtual void setMobileInputText(const std::string& text);
 
 private:
 	void setTab(int tab);
+	void openDmWith(const std::string& peer);
+	void closeDmConversation();
 	void refreshPlayers();
 	void refreshChat();
+	void refreshDmThreads();
 	void rebuildChatLines();
 	void submitChat();
 	void updateMentionChips();
 	bool applyMentionChip(int index);
+	void rebuildDmChips();
 	void renderChatPanel(int xm, int ym);
 	bool isIndexValid(int index);
 	void updatePlayerActionButtons();
+	void layoutBottomActionBar();
 
 	Touch::TButton bBack;
+	Touch::TButton bTabFriends;
 	Touch::TButton bTabPlayers;
 	Touch::TButton bTabChat;
 	Touch::TButton bAccount;
 	Touch::TButton bJoin;
+	Touch::TButton bMessage;
+	Touch::TButton bFriend;
+	Touch::TButton bDecline;
 	Touch::TButton bMod;
 	Touch::TButton bBan;
 	Touch::TButton bSend;
@@ -124,12 +158,19 @@ private:
 	bool _isOwner;
 	bool _isModerator;
 	int _lastModStatus;
+	int _lastFriendStatus;
 	std::string _modNotice;
 	bool _modNoticeIsError;
 	double _modNoticeUntil;
 	bool _joining;
 	int _onlineCount;
-	int _activeTab; // 0 = Players, 1 = Chat
+	int _pendingFriendCount;
+	int _activeTab; // 0 = Friends, 1 = Players, 2 = Chat
+
+	std::string _dmPeer; // empty = Global Chat, non-empty = DM peer
+	std::vector<DmThreadEntry> _dmThreads;
+	std::vector<DmHeaderChip> _dmChips;
+	std::string _lastDmThreadsRaw;
 
 	std::vector<LobbyChatMessage> _chatMessages;
 	std::vector<ChatWrappedLine> _chatLines;

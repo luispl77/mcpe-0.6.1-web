@@ -86,12 +86,19 @@ public:
 	int moderationStatus();
 	std::string moderationMessage();
 	void clearModerationStatus();
+	void friendAction(const std::string& action, const std::string& target);
+	int friendActionStatus();
+	std::string friendActionMessage();
+	void clearFriendActionStatus();
 
 	void startSocialSummary();
 	void stopSocialSummary();
 	int socialOnlineCount();
 	int socialTotalAccounts();
 	int socialUnreadChatCount();
+	int socialUnreadGlobalChatCount();
+	int socialPendingFriendCount();
+	int socialUnreadDmCount();
 
 	void startLobbyChat();
 	void stopLobbyChat();
@@ -101,6 +108,12 @@ public:
 	int lobbyChatSendStatus();
 	std::string lobbyChatSendError();
 	std::string lobbyChatSendNotice();
+	std::string dmThreadRecords();
+	void openDm(const std::string& peer);
+	void closeDm();
+	std::string activeDmPeer();
+	std::string dmMessageRecords();
+	void sendDm(const std::string& peer, const std::string& text);
 
 	BinaryBlob readAssetFile(const std::string& filename);
 	TextureData loadTexture(const std::string& filename_, bool textureFolder);
