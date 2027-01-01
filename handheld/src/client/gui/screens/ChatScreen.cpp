@@ -23,8 +23,8 @@ static const int KEY_TAB_CODE    = 9;
 extern "C" void mcpe_notify_keyboard_sync();
 #endif
 
-ChatScreen::ChatScreen()
-:	tInput(10, ""),
+ChatScreen::ChatScreen(const std::string& initialText)
+:	tInput(10, initialText),
 	bMention(ID_CHAT_MENTION, "@"),
 	bSend(ID_CHAT_SEND, "Send"),
 	bClose(ID_CHAT_CLOSE, "X"),
@@ -103,7 +103,7 @@ int ChatScreen::fieldHitAt(int x, int y)
 	    x < bMention.x + bMention.width && y < bMention.y + bMention.height) {
 		return 1;
 	}
-	if (!_mentionChips.empty() && y >= _mentionStripY && y < _mentionStripY + _mentionStripH &&
+	if ((!_mentionChips.empty() || !_commandChips.empty()) && y >= _mentionStripY && y < _mentionStripY + _mentionStripH &&
 	    x >= 4 && x < width - 4) {
 		return 2;
 	}
@@ -127,12 +127,190 @@ void ChatScreen::setMobileInputText(const std::string& text)
 	updateMentionChips();
 }
 
+static bool startsWithICase(const std::string& s, const std::string& pre);
+
+static void appendPlayerCommandChips(
+	Minecraft* minecraft,
+	const std::string& selfName,
+	const std::string& head,
+	const std::string& curTok,
+	bool includeSelf,
+	std::vector<CommandChip>& raw)
+{
+	std::vector<std::string> others;
+	bool sawSelf = false;
+	if (minecraft && minecraft->level) {
+		for (unsigned int i = 0; i < minecraft->level->players.size(); ++i) {
+			Player* p = minecraft->level->players[i];
+			if (!p || p->removed || p->name.empty()) continue;
+			if (!selfName.empty() && ChatMentions::equalsIgnoreCase(p->name, selfName)) {
+				sawSelf = true;
+				continue;
+			}
+			if (startsWithICase(p->name, curTok))
+				others.push_back(p->name);
+		}
+	}
+	for (unsigned int i = 0; i < others.size(); ++i) {
+		CommandChip c;
+		c.label = others[i];
+		c.insertText = head + others[i];
+		c.isCommand = false;
+		c.x = c.y = c.w = c.h = 0;
+		raw.push_back(c);
+	}
+	if (includeSelf && (sawSelf || !selfName.empty()) && !selfName.empty() && startsWithICase(selfName, curTok)) {
+		CommandChip c;
+		c.label = selfName;
+		c.insertText = head + selfName;
+		c.isCommand = false;
+		c.x = c.y = c.w = c.h = 0;
+		raw.push_back(c);
+	}
+}
+
+static bool startsWithICase(const std::string& s, const std::string& pre) {
+	if (pre.size() > s.size()) return false;
+	for (size_t i = 0; i < pre.size(); ++i) {
+		char a = s[i], b = pre[i];
+		if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
+		if (b >= 'A' && b <= 'Z') b = (char)(b - 'A' + 'a');
+		if (a != b) return false;
+	}
+	return true;
+}
+
 void ChatScreen::updateMentionChips()
 {
 	_mentionChips.clear();
+	_commandChips.clear();
 	_mentionStripY = 0;
 	_mentionStripH = 0;
 	if (!minecraft || !minecraft->font) return;
+
+	// Slash command & argument autocomplete when input starts with '/'
+	if (!tInput.text.empty() && tInput.text[0] == '/') {
+		std::string selfName = (minecraft->player && !minecraft->player->name.empty())
+			? minecraft->player->name
+			: (minecraft->user ? minecraft->user->name : std::string());
+		const bool isCreative = minecraft->isCreativeMode();
+		const bool isOwner = (minecraft->platform() && minecraft->platform()->accountIsAdmin())
+		                  || ChatMentions::isOwnerName(selfName);
+		const bool isMod = !isOwner && (minecraft->platform() && minecraft->platform()->accountIsModerator());
+		const bool canCreative = isCreative || isOwner || isMod;
+
+		const std::string& txt = tInput.text;
+		size_t firstSp = txt.find(' ');
+
+		std::vector<CommandChip> raw;
+		if (firstSp == std::string::npos) {
+			// Completing command name
+			std::string typedVerb = txt.substr(1);
+			struct CmdDef { const char* name; bool takesArg; bool needCreative; bool needMod; bool needOwner; };
+			static const CmdDef kCmds[] = {
+				{ "tp",     true,  true,  false, false },
+				{ "spawn",  false, true,  false, false },
+				{ "top",    false, true,  false, false },
+				{ "time",   true,  true,  false, false },
+				{ "day",    false, true,  false, false },
+				{ "night",  false, true,  false, false },
+				{ "pos",    false, false, false, false },
+				{ "list",   false, false, false, false },
+				{ "help",   false, false, false, false },
+				{ "kick",   true,  false, true,  false },
+				{ "ban",    true,  false, true,  false },
+				{ "unban",  true,  false, true,  false },
+				{ "say",    true,  false, true,  false },
+				{ "mod",    true,  false, false, true  },
+				{ "unmod",  true,  false, false, true  },
+			};
+			const size_t nCmds = sizeof(kCmds) / sizeof(kCmds[0]);
+			for (size_t i = 0; i < nCmds; ++i) {
+				if (kCmds[i].needOwner && !isOwner) continue;
+				if (kCmds[i].needMod && !isOwner && !isMod) continue;
+				if (kCmds[i].needCreative && !canCreative) continue;
+				std::string nm(kCmds[i].name);
+				if (!startsWithICase(nm, typedVerb)) continue;
+				CommandChip c;
+				c.label = "/" + nm;
+				c.insertText = "/" + nm + (kCmds[i].takesArg ? " " : "");
+				c.isCommand = true;
+				c.x = c.y = c.w = c.h = 0;
+				raw.push_back(c);
+			}
+		} else {
+			// Completing command argument (last space-separated token)
+			std::string verb = txt.substr(1, firstSp - 1);
+			size_t lastSp = txt.rfind(' ');
+			std::string head = txt.substr(0, lastSp + 1);
+			std::string curTok = txt.substr(lastSp + 1);
+
+			// Count how many completed args exist before curTok
+			int argIndex = 0;
+			size_t k = firstSp;
+			while (k < lastSp) {
+				while (k < lastSp && txt[k] == ' ') ++k;
+				if (k >= lastSp) break;
+				argIndex++;
+				while (k < lastSp && txt[k] != ' ') ++k;
+			}
+
+			if (ChatMentions::equalsIgnoreCase(verb, "tp") && canCreative) {
+				if (argIndex == 0 || (argIndex == 1 && (isOwner || isMod))) {
+					appendPlayerCommandChips(minecraft, selfName, head, curTok, argIndex == 0 && (isOwner || isMod), raw);
+					if (curTok.empty() || curTok[0] == '~') {
+						CommandChip c;
+						c.label = "~ ~10 ~";
+						c.insertText = head + "~ ~10 ~";
+						c.isCommand = false;
+						c.x = c.y = c.w = c.h = 0;
+						raw.push_back(c);
+					}
+				}
+			} else if (ChatMentions::equalsIgnoreCase(verb, "time") && canCreative && argIndex == 0) {
+				static const char* kTimes[] = { "day", "noon", "sunset", "night", "midnight" };
+				for (size_t i = 0; i < 5; ++i) {
+					if (startsWithICase(kTimes[i], curTok)) {
+						CommandChip c;
+						c.label = kTimes[i];
+						c.insertText = head + kTimes[i];
+						c.isCommand = false;
+						c.x = c.y = c.w = c.h = 0;
+						raw.push_back(c);
+					}
+				}
+			} else if ((isOwner || isMod) && argIndex == 0 &&
+			           (ChatMentions::equalsIgnoreCase(verb, "kick") ||
+			            ChatMentions::equalsIgnoreCase(verb, "ban") ||
+			            (isOwner && (ChatMentions::equalsIgnoreCase(verb, "mod") || ChatMentions::equalsIgnoreCase(verb, "unmod"))))) {
+				appendPlayerCommandChips(minecraft, selfName, head, curTok, false, raw);
+			}
+		}
+
+		if (raw.empty()) return;
+		if (raw.size() == 1 && ChatMentions::equalsIgnoreCase(raw[0].insertText, txt)) return;
+		const int stripH = 15;
+		const int stripY = tInput.y - stripH - 3;
+		_mentionStripY = stripY;
+		_mentionStripH = stripH;
+
+		int cx = 6;
+		const int maxX = width - 6;
+		for (unsigned int i = 0; i < raw.size() && _commandChips.size() < 8; ++i) {
+			int cw = minecraft->font->width(raw[i].label) + 8;
+			if (cx + cw > maxX && !_commandChips.empty()) break;
+			if (cx + cw > maxX) cw = maxX - cx;
+			if (cw < 16) break;
+			CommandChip chip = raw[i];
+			chip.x = cx;
+			chip.y = stripY + 1;
+			chip.w = cw;
+			chip.h = stripH - 2;
+			_commandChips.push_back(chip);
+			cx += cw + 3;
+		}
+		return;
+	}
 
 	std::string::size_type atPos = 0;
 	std::string prefix;
@@ -183,6 +361,20 @@ void ChatScreen::updateMentionChips()
 
 bool ChatScreen::applyMentionChip(int index)
 {
+	if (!_commandChips.empty()) {
+		if (index < 0 || index >= (int)_commandChips.size()) return false;
+		std::string nextText = _commandChips[index].insertText;
+		if (nextText.size() > tInput.maxLength) nextText.resize(tInput.maxLength);
+		tInput.text = nextText;
+		tInput.setFocus(minecraft);
+		updateMentionChips();
+#if defined(__EMSCRIPTEN__)
+		mcpe_notify_keyboard_sync();
+#endif
+		if (minecraft && minecraft->soundEngine)
+			minecraft->soundEngine->playUI("random.click", 1, 1);
+		return true;
+	}
 	if (index < 0 || index >= (int)_mentionChips.size()) return false;
 	std::string::size_type atPos = 0;
 	std::string prefix;
@@ -261,6 +453,13 @@ void ChatScreen::mouseClicked(int x, int y, int buttonNum)
 {
 	if (buttonNum == MouseAction::ACTION_LEFT) {
 		updateMentionChips();
+		for (unsigned int i = 0; i < _commandChips.size(); ++i) {
+			const CommandChip& c = _commandChips[i];
+			if (x >= c.x && y >= c.y && x < c.x + c.w && y < c.y + c.h) {
+				applyMentionChip((int)i);
+				return;
+			}
+		}
 		for (unsigned int i = 0; i < _mentionChips.size(); ++i) {
 			const ChatMentions::MentionChip& c = _mentionChips[i];
 			if (x >= c.x && y >= c.y && x < c.x + c.w && y < c.y + c.h) {
@@ -323,7 +522,7 @@ void ChatScreen::keyPressed(int eventKey)
 	}
 	if (eventKey == KEY_TAB_CODE) {
 		updateMentionChips();
-		if (!_mentionChips.empty()) {
+		if (!_commandChips.empty() || !_mentionChips.empty()) {
 			applyMentionChip(0);
 			return;
 		}
@@ -350,7 +549,7 @@ bool ChatScreen::handleBackEvent(bool isDown)
 
 void ChatScreen::render(int xm, int ym, float a)
 {
-	if (_chatDragActive && Mouse::isButtonDown(MouseAction::ACTION_LEFT)) {
+	if (_chatDragActive && Mouse::isButtonDown(MouseAction::ACTION_LEFT) && ym > -1000) {
 		int dy = ym - _chatDragLastY;
 		_chatDragLastY = ym;
 		if (Mth::abs(ym - _chatDragStartY) >= 5) {
@@ -371,7 +570,20 @@ void ChatScreen::render(int xm, int ym, float a)
 	Screen::render(xm, ym, a);
 
 	updateMentionChips();
-	if (!_mentionChips.empty()) {
+	if (!_commandChips.empty()) {
+		fill(3, _mentionStripY - 1, width - 3, _mentionStripY + _mentionStripH + 1, 0xff7a7a7a);
+		fill(4, _mentionStripY, width - 4, _mentionStripY + _mentionStripH, 0xe8161616);
+		for (unsigned int i = 0; i < _commandChips.size(); ++i) {
+			const CommandChip& c = _commandChips[i];
+			bool hovered = (xm >= c.x && ym >= c.y && xm < c.x + c.w && ym < c.y + c.h);
+			unsigned int border = (i == 0 || hovered) ? 0xff55ddff : 0xff5a5a5a;
+			unsigned int bg = hovered ? 0xff30444a : (i == 0 ? 0xff1e3038 : 0xff262626);
+			unsigned int col = c.isCommand ? 0xff77eeff : 0xffffe070;
+			fill(c.x - 1, c.y, c.x + c.w + 1, c.y + c.h, border);
+			fill(c.x, c.y + 1, c.x + c.w, c.y + c.h - 1, bg);
+			drawString(font, c.label, c.x + 4, c.y + 3, col);
+		}
+	} else if (!_mentionChips.empty()) {
 		fill(3, _mentionStripY - 1, width - 3, _mentionStripY + _mentionStripH + 1, 0xff7a7a7a);
 		fill(4, _mentionStripY, width - 4, _mentionStripY + _mentionStripH, 0xe8161616);
 		for (unsigned int i = 0; i < _mentionChips.size(); ++i) {

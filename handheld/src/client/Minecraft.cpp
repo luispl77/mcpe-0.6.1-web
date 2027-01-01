@@ -1001,6 +1001,8 @@ void Minecraft::tickInput() {
 
 				if (key == Keyboard::KEY_T || key == Keyboard::KEY_RETURN)
 					setScreen(new ChatScreen());
+				if (key == 47)
+					setScreen(new ChatScreen("/"));
 			#endif
 			#if defined(WIN32)
 				if (key == Keyboard::KEY_F) {

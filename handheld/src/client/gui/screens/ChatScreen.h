@@ -7,10 +7,17 @@
 #include "../components/Button.h"
 #include "../components/TextBox.h"
 
+struct CommandChip {
+	std::string label;
+	std::string insertText; // full replacement for tInput.text when applied
+	bool isCommand;         // true = /command, false = arg (player/time/coords)
+	int x, y, w, h;
+};
+
 class ChatScreen: public Screen
 {
 public:
-	ChatScreen();
+	ChatScreen(const std::string& initialText = "");
 	virtual ~ChatScreen();
 
 	virtual void init();
@@ -46,6 +53,7 @@ private:
 	Touch::TButton bClose;
 	double _openedAt;
 	std::vector<ChatMentions::MentionChip> _mentionChips;
+	std::vector<CommandChip> _commandChips;
 	int _mentionStripY;
 	int _mentionStripH;
 	bool _chatDragActive;

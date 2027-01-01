@@ -68,6 +68,7 @@ static unsigned char transformKey(SDL_Keycode key)
 	case SDLK_UP:        return 38;
 	case SDLK_RIGHT:     return 39;
 	case SDLK_DOWN:      return 40;
+	case SDLK_SLASH:     return 47;
 	default:             return 0;
 	}
 }

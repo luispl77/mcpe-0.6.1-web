@@ -468,7 +468,13 @@ void ClientSideNetworkHandler::handle(const RakNet::RakNetGUID& source, MovePlay
 	Entity* entity = level->getEntity(packet->entityId);
 	if (entity)
 	{
-		entity->lerpTo(packet->x, packet->y, packet->z, packet->yRot, packet->xRot, 3);
+		if (minecraft && entity == minecraft->player) {
+			entity->setPos(packet->x, packet->y + entity->heightOffset, packet->z);
+			entity->xd = entity->yd = entity->zd = 0;
+			entity->fallDistance = 0;
+		} else {
+			entity->lerpTo(packet->x, packet->y, packet->z, packet->yRot, packet->xRot, 3);
+		}
 	}
 }
 

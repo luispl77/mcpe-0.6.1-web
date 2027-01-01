@@ -367,6 +367,70 @@ static bool equalsIgnoreCaseServer(const std::string& a, const std::string& b)
 	return true;
 }
 
+static void sendPrivateServerMsg(RakNet::RakPeerInterface* rakPeer, const RakNet::RakNetGUID& source, const std::string& text)
+{
+	RakNet::BitStream replyBs;
+	MessagePacket p(text.c_str());
+	p.write(&replyBs);
+	rakPeer->Send(&replyBs, HIGH_PRIORITY, RELIABLE_ORDERED, 0, source, false);
+}
+
+static Player* findPlayerByQueryServer(Level* level, const std::string& query)
+{
+	if (!level || query.empty()) return NULL;
+	for (unsigned int i = 0; i < level->players.size(); ++i) {
+		Player* t = level->players[i];
+		if (t && !t->removed && equalsIgnoreCaseServer(t->name, query))
+			return t;
+	}
+	std::string qLow = toLowerServer(query);
+	Player* prefixMatch = NULL;
+	int matches = 0;
+	for (unsigned int i = 0; i < level->players.size(); ++i) {
+		Player* t = level->players[i];
+		if (!t || t->removed) continue;
+		std::string nLow = toLowerServer(t->name);
+		if (nLow.size() >= qLow.size() && nLow.compare(0, qLow.size(), qLow) == 0) {
+			prefixMatch = t;
+			matches++;
+		}
+	}
+	return (matches == 1) ? prefixMatch : NULL;
+}
+
+static bool parseTeleportCoordServer(const std::string& tok, float base, float& out)
+{
+	if (tok.empty()) return false;
+	if (tok[0] == '~') {
+		if (tok.size() == 1) { out = base; return true; }
+		char* endp = NULL;
+		float delta = strtof(tok.c_str() + 1, &endp);
+		if (!endp || *endp != '\0') return false;
+		out = base + delta;
+		return true;
+	}
+	char* endp = NULL;
+	float val = strtof(tok.c_str(), &endp);
+	if (!endp || *endp != '\0') return false;
+	out = val;
+	return true;
+}
+
+static void teleportPlayerServer(IRakNetInstance* raknetInstance, Player* who, float tx, float feetY, float tz)
+{
+	if (tx < 1.0f) tx = 1.0f;
+	if (tx > (float)(LEVEL_WIDTH - 2)) tx = (float)(LEVEL_WIDTH - 2);
+	if (tz < 1.0f) tz = 1.0f;
+	if (tz > (float)(LEVEL_DEPTH - 2)) tz = (float)(LEVEL_DEPTH - 2);
+	if (feetY < 1.0f) feetY = 1.0f;
+	if (feetY > (float)(LEVEL_HEIGHT + 16)) feetY = (float)(LEVEL_HEIGHT + 16);
+	who->setPos(tx, feetY + who->heightOffset, tz);
+	who->xd = who->yd = who->zd = 0;
+	who->fallDistance = 0;
+	MovePlayerPacket mp(who->entityId, tx, feetY, tz, who->xRot, who->yRot);
+	raknetInstance->send(mp);
+}
+
 void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, MessagePacket* packet)
 {
 	if (!level || !packet) return;
@@ -396,103 +460,225 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, MessageP
 
 	_lastChatTime[source] = now;
 
-	// Owner (luis) and Moderator slash commands
-	if ((isOwner || isMod) && clean[0] == '/') {
+	// Slash commands (General + Creative + Owner/Moderator)
+	if (clean[0] == '/') {
+		const bool isCreative = (minecraft && minecraft->isCreativeMode());
+		const bool canCreativeCmd = isCreative || isOwner || isMod;
+
 		std::string cmd = clean.substr(1);
-		std::string verb, rest;
+		std::vector<std::string> args;
+		size_t pIdx = 0;
+		while (pIdx < cmd.size()) {
+			while (pIdx < cmd.size() && cmd[pIdx] == ' ') ++pIdx;
+			if (pIdx >= cmd.size()) break;
+			size_t start = pIdx;
+			while (pIdx < cmd.size() && cmd[pIdx] != ' ') ++pIdx;
+			args.push_back(cmd.substr(start, pIdx - start));
+		}
+		std::string verb = args.empty() ? std::string() : args[0];
+		std::string rest;
 		size_t sp = cmd.find(' ');
-		if (sp == std::string::npos) {
-			verb = cmd;
-		} else {
-			verb = cmd.substr(0, sp);
+		if (sp != std::string::npos) {
 			rest = cmd.substr(sp + 1);
 			while (!rest.empty() && rest[0] == ' ') rest.erase(0, 1);
 		}
 
-		RakNet::BitStream replyBs;
-		if (equalsIgnoreCaseServer(verb, "help")) {
-			const char* helpText = isOwner
-				? "Commands: /mod /unmod /ban /unban /kick /tp /day /night /say"
-				: "Mod commands: /ban /unban /kick /tp <player|x y z> /say <msg>";
-			MessagePacket p(helpText);
-			p.write(&replyBs);
-			rakPeer->Send(&replyBs, HIGH_PRIORITY, RELIABLE_ORDERED, 0, source, false);
+
+
+		if (verb.empty() || equalsIgnoreCaseServer(verb, "help")) {
+			std::string h;
+			if (isOwner)
+				h = "Commands: /tp /spawn /top /time /day /night /pos /list /kick /ban /unban /mod /unmod /say";
+			else if (isMod)
+				h = "Commands: /tp /spawn /top /time /day /night /pos /list /kick /ban /unban /say";
+			else if (isCreative)
+				h = "Creative commands: /tp <player|x y z> /spawn /top /time <day|night> /pos /list";
+			else
+				h = "Commands: /pos /list /help";
+			sendPrivateServerMsg(rakPeer, source, h);
 			return;
 		}
-		if (isOwner && (equalsIgnoreCaseServer(verb, "day") ||
-		    (equalsIgnoreCaseServer(verb, "time") && equalsIgnoreCaseServer(rest, "day")))) {
-			level->setTime(0);
-			SetTimePacket tp(level->getTime());
-			raknetInstance->send(tp);
-			displayGameMessage("Time set to day");
+		if (equalsIgnoreCaseServer(verb, "list")) {
+			std::string names;
+			int cnt = 0;
+			for (unsigned int i = 0; i < level->players.size(); ++i) {
+				Player* t = level->players[i];
+				if (!t || t->removed) continue;
+				if (cnt > 0) names += ", ";
+				names += t->name;
+				cnt++;
+			}
+			char buf[64];
+			snprintf(buf, sizeof(buf), "Players (%d): ", cnt);
+			sendPrivateServerMsg(rakPeer, source, std::string(buf) + names);
 			return;
 		}
-		if (isOwner && (equalsIgnoreCaseServer(verb, "night") ||
-		    (equalsIgnoreCaseServer(verb, "time") && equalsIgnoreCaseServer(rest, "night")))) {
-			level->setTime(12500);
-			SetTimePacket tp(level->getTime());
-			raknetInstance->send(tp);
-			displayGameMessage("Time set to night");
+		if (equalsIgnoreCaseServer(verb, "pos") || equalsIgnoreCaseServer(verb, "coords")) {
+			float fy = player->y - player->heightOffset;
+			char buf[64];
+			snprintf(buf, sizeof(buf), "Position: %.1f %.1f %.1f", player->x, fy, player->z);
+			sendPrivateServerMsg(rakPeer, source, buf);
 			return;
 		}
-		if (equalsIgnoreCaseServer(verb, "say") && !rest.empty()) {
-			displayGameMessage((isOwner ? "[Server] " : "[Mod] ") + rest);
-			return;
-		}
-		if (equalsIgnoreCaseServer(verb, "tp") && !rest.empty()) {
+		if (equalsIgnoreCaseServer(verb, "tp")) {
+			if (!canCreativeCmd) {
+				sendPrivateServerMsg(rakPeer, source, "/tp is only available in Creative mode");
+				return;
+			}
+			if (args.size() < 2) {
+				sendPrivateServerMsg(rakPeer, source, "Usage: /tp <player> or /tp <x> <y> <z>");
+				return;
+			}
+			Player* mover = player;
 			float tx = 0, ty = 0, tz = 0;
 			bool ok = false;
 			std::string destLabel;
-			if (sscanf(rest.c_str(), "%f %f %f", &tx, &ty, &tz) == 3) {
+
+			if (args.size() == 2) {
+				Player* dest = findPlayerByQueryServer(level, args[1]);
+				if (!dest) {
+					sendPrivateServerMsg(rakPeer, source, "Player not found: " + args[1]);
+					return;
+				}
+				tx = dest->x;
+				ty = dest->y - dest->heightOffset;
+				tz = dest->z;
+				destLabel = dest->name;
 				ok = true;
-				char cb[64];
-				snprintf(cb, sizeof(cb), "%.1f %.1f %.1f", tx, ty, tz);
-				destLabel = cb;
-			} else {
-				for (unsigned int i = 0; i < level->players.size(); ++i) {
-					Player* t = level->players[i];
-					if (t && equalsIgnoreCaseServer(t->name, rest)) {
-						tx = t->x; ty = t->y; tz = t->z;
-						ok = true;
-						destLabel = t->name;
-						break;
-					}
+			} else if (args.size() == 3) {
+				Player* p1 = findPlayerByQueryServer(level, args[1]);
+				Player* p2 = findPlayerByQueryServer(level, args[2]);
+				if (!p1) { sendPrivateServerMsg(rakPeer, source, "Player not found: " + args[1]); return; }
+				if (!p2) { sendPrivateServerMsg(rakPeer, source, "Player not found: " + args[2]); return; }
+				if (p1 != player && !isOwner && !isMod) {
+					sendPrivateServerMsg(rakPeer, source, "You can only teleport yourself");
+					return;
+				}
+				mover = p1;
+				tx = p2->x;
+				ty = p2->y - p2->heightOffset;
+				tz = p2->z;
+				destLabel = p2->name;
+				ok = true;
+			} else if (args.size() == 4) {
+				float bx = mover->x, by = mover->y - mover->heightOffset, bz = mover->z;
+				if (parseTeleportCoordServer(args[1], bx, tx) && parseTeleportCoordServer(args[2], by, ty) && parseTeleportCoordServer(args[3], bz, tz)) {
+					char cb[64];
+					snprintf(cb, sizeof(cb), "%.1f %.1f %.1f", tx, ty, tz);
+					destLabel = cb;
+					ok = true;
+				} else {
+					sendPrivateServerMsg(rakPeer, source, "Usage: /tp <player> or /tp <x> <y> <z>");
+					return;
+				}
+			} else if (args.size() >= 5) {
+				Player* p1 = findPlayerByQueryServer(level, args[1]);
+				if (!p1) { sendPrivateServerMsg(rakPeer, source, "Player not found: " + args[1]); return; }
+				if (p1 != player && !isOwner && !isMod) {
+					sendPrivateServerMsg(rakPeer, source, "You can only teleport yourself");
+					return;
+				}
+				mover = p1;
+				float bx = mover->x, by = mover->y - mover->heightOffset, bz = mover->z;
+				if (parseTeleportCoordServer(args[2], bx, tx) && parseTeleportCoordServer(args[3], by, ty) && parseTeleportCoordServer(args[4], bz, tz)) {
+					char cb[64];
+					snprintf(cb, sizeof(cb), "%.1f %.1f %.1f", tx, ty, tz);
+					destLabel = cb;
+					ok = true;
+				} else {
+					sendPrivateServerMsg(rakPeer, source, "Usage: /tp <player> <x> <y> <z>");
+					return;
 				}
 			}
 			if (ok) {
-				player->setPos(tx, ty, tz);
-				player->fallDistance = 0;
-				MovePlayerPacket mp(player->entityId, tx, ty, tz, player->xRot, player->yRot);
-				raknetInstance->send(mp);
-				MessagePacket p(("Teleported to " + destLabel).c_str());
-				p.write(&replyBs);
-				rakPeer->Send(&replyBs, HIGH_PRIORITY, RELIABLE_ORDERED, 0, source, false);
-			} else {
-				MessagePacket p(("Player not found: " + rest).c_str());
-				p.write(&replyBs);
-				rakPeer->Send(&replyBs, HIGH_PRIORITY, RELIABLE_ORDERED, 0, source, false);
+				teleportPlayerServer(raknetInstance, mover, tx, ty, tz);
+				if (mover == player)
+					sendPrivateServerMsg(rakPeer, source, "Teleported to " + destLabel);
+				else
+					sendPrivateServerMsg(rakPeer, source, "Teleported " + mover->name + " to " + destLabel);
 			}
 			return;
 		}
-		if (equalsIgnoreCaseServer(verb, "kick") && !rest.empty()) {
-			Player* target = NULL;
-			for (unsigned int i = 0; i < level->players.size(); ++i) {
-				Player* t = level->players[i];
-				if (t && t != player && equalsIgnoreCaseServer(t->name, rest)) {
-					target = t;
-					break;
+		if (equalsIgnoreCaseServer(verb, "spawn")) {
+			if (!canCreativeCmd) {
+				sendPrivateServerMsg(rakPeer, source, "/spawn is only available in Creative mode");
+				return;
+			}
+			Pos spPos = level->getSharedSpawnPos();
+			int topY = level->getHeightmap(spPos.x, spPos.z);
+			float fy = (float)(topY > spPos.y ? topY : spPos.y);
+			if (fy < 2.0f) fy = 65.0f;
+			teleportPlayerServer(raknetInstance, player, spPos.x + 0.5f, fy, spPos.z + 0.5f);
+			sendPrivateServerMsg(rakPeer, source, "Teleported to spawn");
+			return;
+		}
+		if (equalsIgnoreCaseServer(verb, "top")) {
+			if (!canCreativeCmd) {
+				sendPrivateServerMsg(rakPeer, source, "/top is only available in Creative mode");
+				return;
+			}
+			int px = Mth::floor(player->x);
+			int pz = Mth::floor(player->z);
+			if (px < 1) px = 1; if (px > LEVEL_WIDTH - 2) px = LEVEL_WIDTH - 2;
+			if (pz < 1) pz = 1; if (pz > LEVEL_DEPTH - 2) pz = LEVEL_DEPTH - 2;
+			int topY = level->getHeightmap(px, pz);
+			if (topY < 1) topY = 65;
+			teleportPlayerServer(raknetInstance, player, player->x, (float)topY, player->z);
+			char buf[48];
+			snprintf(buf, sizeof(buf), "Teleported to surface (Y=%d)", topY);
+			sendPrivateServerMsg(rakPeer, source, buf);
+			return;
+		}
+		if (equalsIgnoreCaseServer(verb, "day") || equalsIgnoreCaseServer(verb, "night") || equalsIgnoreCaseServer(verb, "time")) {
+			if (!canCreativeCmd) {
+				sendPrivateServerMsg(rakPeer, source, "/time is only available in Creative mode");
+				return;
+			}
+			std::string targ = equalsIgnoreCaseServer(verb, "day") ? "day"
+			                 : (equalsIgnoreCaseServer(verb, "night") ? "night"
+			                 : (args.size() >= 2 ? args[1] : std::string()));
+			if (targ.empty()) {
+				sendPrivateServerMsg(rakPeer, source, "Usage: /time <day|noon|sunset|night|midnight|ticks>");
+				return;
+			}
+			long newTime = -1;
+			std::string lbl;
+			if (equalsIgnoreCaseServer(targ, "day"))           { newTime = 0;     lbl = "day"; }
+			else if (equalsIgnoreCaseServer(targ, "noon"))     { newTime = 4800;  lbl = "noon"; }
+			else if (equalsIgnoreCaseServer(targ, "sunset"))   { newTime = 9600;  lbl = "sunset"; }
+			else if (equalsIgnoreCaseServer(targ, "night"))    { newTime = 12500; lbl = "night"; }
+			else if (equalsIgnoreCaseServer(targ, "midnight")) { newTime = 15600; lbl = "midnight"; }
+			else {
+				char* endp = NULL;
+				long parsed = strtol(targ.c_str(), &endp, 10);
+				if (endp && *endp == '\0' && parsed >= 0 && parsed <= 19200) {
+					newTime = parsed;
+					lbl = targ;
 				}
 			}
+			if (newTime < 0) {
+				sendPrivateServerMsg(rakPeer, source, "Usage: /time <day|noon|sunset|night|midnight|ticks>");
+				return;
+			}
+			level->setTime(newTime);
+			SetTimePacket tp(level->getTime());
+			raknetInstance->send(tp);
+			displayGameMessage("Time set to " + lbl);
+			return;
+		}
+		if ((isOwner || isMod) && equalsIgnoreCaseServer(verb, "say") && !rest.empty()) {
+			displayGameMessage((isOwner ? "[Server] " : "[Mod] ") + rest);
+			return;
+		}
+		if ((isOwner || isMod) && equalsIgnoreCaseServer(verb, "kick") && !rest.empty()) {
+			Player* target = findPlayerByQueryServer(level, rest);
+			if (target == player) target = NULL;
 			if (!target) {
-				MessagePacket p(("Player not found: " + rest).c_str());
-				p.write(&replyBs);
-				rakPeer->Send(&replyBs, HIGH_PRIORITY, RELIABLE_ORDERED, 0, source, false);
+				sendPrivateServerMsg(rakPeer, source, "Player not found: " + rest);
 				return;
 			}
 			if (isOwnerNameServer(target->name) || (!isOwner && isModeratorName(target->name))) {
-				MessagePacket p("Cannot kick that player");
-				p.write(&replyBs);
-				rakPeer->Send(&replyBs, HIGH_PRIORITY, RELIABLE_ORDERED, 0, source, false);
+				sendPrivateServerMsg(rakPeer, source, "Cannot kick that player");
 				return;
 			}
 			std::string kickedName = target->name;
@@ -501,18 +687,10 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, MessageP
 			displayGameMessage("Kicked " + kickedName);
 			return;
 		}
-		if ((equalsIgnoreCaseServer(verb, "mod") || equalsIgnoreCaseServer(verb, "unmod")) && !rest.empty()) {
-			if (!isOwner) {
-				MessagePacket p("Only luis can manage moderators");
-				p.write(&replyBs);
-				rakPeer->Send(&replyBs, HIGH_PRIORITY, RELIABLE_ORDERED, 0, source, false);
-				return;
-			}
+		if (isOwner && (equalsIgnoreCaseServer(verb, "mod") || equalsIgnoreCaseServer(verb, "unmod")) && !rest.empty()) {
 			std::string targetLow = toLowerServer(trimServer(rest));
 			if (targetLow.empty() || isOwnerNameServer(targetLow) || equalsIgnoreCaseServer(targetLow, player->name)) {
-				MessagePacket p("Invalid moderator target");
-				p.write(&replyBs);
-				rakPeer->Send(&replyBs, HIGH_PRIORITY, RELIABLE_ORDERED, 0, source, false);
+				sendPrivateServerMsg(rakPeer, source, "Invalid moderator target");
 				return;
 			}
 			bool add = equalsIgnoreCaseServer(verb, "mod");
@@ -520,18 +698,14 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, MessageP
 			else     _moderators.erase(targetLow);
 			printf("\n[STAFF_CMD] %s %s %s\n", add ? "mod" : "unmod", toLowerServer(player->name).c_str(), targetLow.c_str());
 			fflush(stdout);
-			MessagePacket p(((add ? std::string("Made moderator: ") : std::string("Removed moderator: ")) + rest).c_str());
-			p.write(&replyBs);
-			rakPeer->Send(&replyBs, HIGH_PRIORITY, RELIABLE_ORDERED, 0, source, false);
+			sendPrivateServerMsg(rakPeer, source, (add ? std::string("Made moderator: ") : std::string("Removed moderator: ")) + rest);
 			return;
 		}
-		if (equalsIgnoreCaseServer(verb, "ban") && !rest.empty()) {
+		if ((isOwner || isMod) && equalsIgnoreCaseServer(verb, "ban") && !rest.empty()) {
 			std::string targetLow = toLowerServer(trimServer(rest));
 			if (targetLow.empty() || isOwnerNameServer(targetLow) || equalsIgnoreCaseServer(targetLow, player->name) ||
 			    (!isOwner && isModeratorName(targetLow))) {
-				MessagePacket p("Cannot ban that player");
-				p.write(&replyBs);
-				rakPeer->Send(&replyBs, HIGH_PRIORITY, RELIABLE_ORDERED, 0, source, false);
+				sendPrivateServerMsg(rakPeer, source, "Cannot ban that player");
 				return;
 			}
 			_bannedPlayers.insert(targetLow);
@@ -539,22 +713,20 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, MessageP
 			printf("\n[STAFF_CMD] ban %s %s\n", toLowerServer(player->name).c_str(), targetLow.c_str());
 			fflush(stdout);
 			kickBannedPlayers();
-			MessagePacket p(("Banned " + rest).c_str());
-			p.write(&replyBs);
-			rakPeer->Send(&replyBs, HIGH_PRIORITY, RELIABLE_ORDERED, 0, source, false);
+			sendPrivateServerMsg(rakPeer, source, "Banned " + rest);
 			return;
 		}
-		if (equalsIgnoreCaseServer(verb, "unban") && !rest.empty()) {
+		if ((isOwner || isMod) && equalsIgnoreCaseServer(verb, "unban") && !rest.empty()) {
 			std::string targetLow = toLowerServer(trimServer(rest));
 			if (targetLow.empty()) return;
 			_bannedPlayers.erase(targetLow);
 			printf("\n[STAFF_CMD] unban %s %s\n", toLowerServer(player->name).c_str(), targetLow.c_str());
 			fflush(stdout);
-			MessagePacket p(("Unbanned " + rest).c_str());
-			p.write(&replyBs);
-			rakPeer->Send(&replyBs, HIGH_PRIORITY, RELIABLE_ORDERED, 0, source, false);
+			sendPrivateServerMsg(rakPeer, source, "Unbanned " + rest);
 			return;
 		}
+		sendPrivateServerMsg(rakPeer, source, "Unknown command: /" + verb + " (try /help)");
+		return;
 	}
 
 	std::string formatted = "<" + player->name + "> " + clean;
