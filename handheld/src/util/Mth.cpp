@@ -39,11 +39,7 @@ namespace Mth
 		return x;
 	}
 	float invSqrt(float x) {
-		//Stopwatch& w = Performance::watches.get("invSqrt");
-		//w.start();
-		float ret = fastInvSqrt(x);//1.0f / sqrt(x);
-		//w.stop();
-		return ret;
+		return (x > 0.0f) ? (1.0f / ::sqrtf(x)) : 0.0f;
 	}
 
 	int floor(float v) {

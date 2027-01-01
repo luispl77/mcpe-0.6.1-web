@@ -32,7 +32,7 @@ public:
 
     	head.setModel(this);
     	body0.setModel(this);
-    	body0.setModel(this);
+    	body1.setModel(this);
     	leg0.setModel(this);
     	leg1.setModel(this);
     	leg2.setModel(this);

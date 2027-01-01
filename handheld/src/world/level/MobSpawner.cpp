@@ -69,11 +69,12 @@ int MobSpawner::tick(Level* level, bool spawnEnemies, bool spawnFriendlies) {
             continue;
 
 		int numMobs = level->countInstanceOfBaseType(mobCategory.getBaseClassId());
-		if (numMobs > mobCategory.getMaxInstancesPerLevel())
+		if (numMobs >= mobCategory.getMaxInstancesPerLevel())
 		    continue;
 		//LOGI("NumMobs: %d of Category: %d\n", numMobs, mobCategory.getBaseClassId());
-chunkLoop:
 		for(std::map<ChunkPos, bool>::iterator it = chunksToPoll.begin(); it != chunksToPoll.end(); ++it) {
+			if (numMobs >= mobCategory.getMaxInstancesPerLevel())
+			    break;
 			const ChunkPos& cp = it->first;
             TilePos start = getRandomPosWithin(level, cp.x * 16, cp.z * 16);
             int xStart = start.x;
@@ -152,17 +153,20 @@ chunkLoop:
 						if (!mob) continue;
 
 						if (addMob(level, mob, xx, yy, zz, level->random.nextFloat() * 360, 0, false)) {
+							++numMobs;
 							++currentCreatureCount;
-							if (++clusterSize >= mob->getMaxSpawnClusterSize()) goto chunkLoop;
+							++count;
+							if (numMobs >= mobCategory.getMaxInstancesPerLevel()) goto categoryDone;
+							if (++clusterSize >= mob->getMaxSpawnClusterSize()) goto chunkLoopNext;
 						}
 						else
 							delete mob;
-
-                        count += clusterSize;
                     }
                 }
             }
+chunkLoopNext:;
         }
+categoryDone:;
     }
     return count;
 }
@@ -224,7 +228,7 @@ TilePos MobSpawner::getRandomPosWithin(Level* level, int xo, int zo) {
     int x = xo + level->random.nextInt(16);
     int z = zo + level->random.nextInt(16);
     int y;
-    if (level->random.nextInt(2) == 0) {
+    if (level->random.nextInt(4) == 0) {
         // Bias half of rolls near the surface so surface mobs & animals spawn reliably
         // instead of wasting 98% of attempts inside solid rock or high sky.
         int top = level->getHeightmap(x, z);

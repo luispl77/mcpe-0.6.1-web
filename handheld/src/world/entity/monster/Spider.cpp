@@ -97,9 +97,11 @@ void Spider::checkHurtTarget( Entity* target, float d ) {
 			float xdd = target->x - x;
 			float zdd = target->z - z;
 			float dd = Mth::sqrt(xdd * xdd + zdd * zdd);
-			xd = (xdd / dd * 0.5f) * 0.8f + xd * 0.2f;
-			zd = (zdd / dd * 0.5f) * 0.8f + zd * 0.2f;
-			yd = 0.4f;
+			if (dd > 0.0001f) {
+				xd = (xdd / dd * 0.5f) * 0.8f + xd * 0.2f;
+				zd = (zdd / dd * 0.5f) * 0.8f + zd * 0.2f;
+				yd = 0.4f;
+			}
 		}
 	} else {
 		super::checkHurtTarget(target, d);

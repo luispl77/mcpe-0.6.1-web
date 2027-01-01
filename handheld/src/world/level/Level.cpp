@@ -1545,9 +1545,12 @@ void Level::tick(Entity* e, bool actual) {
 
 	TIMER_PUSH("chunkCheck");
     // SANITY!!
-	if (e->x != e->x) e->x = e->xOld; // @note: checking for NaN, not sure about Infinite
-	if (e->y != e->y) e->y = e->yOld;
-	if (e->z != e->z) e->z = e->zOld;
+	if (e->x != e->x || e->y != e->y || e->z != e->z) {
+		if (e->x != e->x) { e->x = e->xOld; e->xd = 0; }
+		if (e->y != e->y) { e->y = e->yOld; e->yd = 0; }
+		if (e->z != e->z) { e->z = e->zOld; e->zd = 0; }
+		e->setPos(e->x, e->y, e->z);
+	}
 	if (e->xRot != e->xRot) e->xRot = e->xRotO;
 	if (e->yRot != e->yRot) e->yRot = e->yRotO;
 

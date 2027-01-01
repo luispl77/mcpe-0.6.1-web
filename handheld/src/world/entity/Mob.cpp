@@ -209,7 +209,7 @@ void Mob::baseTick()
 
 	if (!level->isClientSide) {
 		if (autoSendPosRot) {
-			if (autoSendPosRot && (std::abs(x - sentX) > .1f || std::abs(y - sentY) > .05f || std::abs(z - sentZ) > .1f || std::abs(sentRotX - xRot) > 1 || std::abs(sentRotY - yRot) > 1)) {
+			if (autoSendPosRot && (std::abs(x - sentX) > .1f || std::abs(y - sentY) > .02f || std::abs(z - sentZ) > .1f || std::abs(sentRotX - xRot) > 1 || std::abs(sentRotY - yRot) > 1)) {
 				MoveEntityPacket_PosRot packet(this);
 				level->raknetInstance->send(packet);
 				sentX = x;
@@ -719,30 +719,39 @@ void Mob::aiStep()
 	}
 	TIMER_POP_PUSH("move");
 
-	bool inWater = isInWater();
-	bool inLava = isInLava();
+	if (level->isClientSide && !isPlayer()) {
+		// Remote mobs are server-authoritative: Mob::tick() interpolates (x, y, z)
+		// via lSteps from MoveEntityPacket_PosRot. Running client-side travel()/gravity
+		// on top of lSteps pulls climbing spiders off walls (rubberbanding) and
+		// double-applies knockback impulses when hit.
+		xd = yd = zd = 0;
+		onGround = !level->getCubes(this, bb.cloneMove(0, -0.05f, 0)).empty();
+	} else {
+		bool inWater = isInWater();
+		bool inLava = isInLava();
 
-	if (jumping) {
-		if (inWater) {
-			yd += 0.04f;
-		} else if (inLava) {
-			yd += 0.04f;
-		} else if (onGround) {
-			jumpFromGround();
+		if (jumping) {
+			if (inWater) {
+				yd += 0.04f;
+			} else if (inLava) {
+				yd += 0.04f;
+			} else if (onGround) {
+				jumpFromGround();
+			}
 		}
+
+		xxa *= 0.98f;
+		yya *= 0.98f;
+		yRotA *= 0.9f;
+
+		float normalSpeed = walkingSpeed;
+		float normalAirControllSpeed = flyingSpeed;
+		walkingSpeed *= getWalkingSpeedModifier();
+		flyingSpeed  *= getWalkingSpeedModifier();
+		travel(xxa, yya);
+		walkingSpeed = normalSpeed;
+		flyingSpeed = normalAirControllSpeed;
 	}
-
-	xxa *= 0.98f;
-	yya *= 0.98f;
-	yRotA *= 0.9f;
-
-	float normalSpeed = walkingSpeed;
-	float normalAirControllSpeed = flyingSpeed;
-	walkingSpeed *= getWalkingSpeedModifier();
-	flyingSpeed  *= getWalkingSpeedModifier();
-	travel(xxa, yya);
-	walkingSpeed = normalSpeed;
-	flyingSpeed = normalAirControllSpeed;
 
 	TIMER_POP_PUSH("push");
 	Player* player = NULL;
