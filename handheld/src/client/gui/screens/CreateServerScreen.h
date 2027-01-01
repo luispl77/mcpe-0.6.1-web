@@ -49,12 +49,14 @@ private:
 	Button* bCreate;
 	Button* bCancel;
 	Button* bMode;
+	Button* bHazards;
 
 	TextBox tName;
 	TextBox tSeed;
 	TextBox tPassword;
 
 	bool creative;
+	bool creativeHazards;
 
 	enum State { STATE_EDITING, STATE_SENDING };
 	State _state;

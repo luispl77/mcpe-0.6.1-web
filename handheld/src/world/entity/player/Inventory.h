@@ -24,6 +24,7 @@ public:
 	~Inventory();
 
 	void clearInventoryWithDefault();
+	void setCreativeHazards(bool allow);
 	//
 	// Selection slots
 	//

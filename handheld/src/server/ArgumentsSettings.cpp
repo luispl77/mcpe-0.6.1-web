@@ -3,7 +3,7 @@
 #include <string.h>
 #include <stdlib.h>
 ArgumentsSettings::ArgumentsSettings(int numArguments, char** arguments)
-: externalPath("."), levelName("level"), showHelp(false), port(19132), serverKey(""), cachePath("."), levelDir("level"), gameType(1), seed("") {
+: externalPath("."), levelName("level"), showHelp(false), port(19132), serverKey(""), cachePath("."), levelDir("level"), gameType(1), seed(""), allowCreativeHazards(true), creativeHazardsExplicit(false) {
 	for(int a = 0; a < numArguments; ++a) {
 		if(strcmp(arguments[a], "--help") == 0) {
 			showHelp = true;
@@ -48,6 +48,12 @@ ArgumentsSettings::ArgumentsSettings(int numArguments, char** arguments)
 			if(a + 1 < numArguments) {
 				cachePath = std::string(arguments[a+1]);
 			}
+		} else if(strcmp(arguments[a], "--no-creative-hazards") == 0) {
+			allowCreativeHazards = false;
+			creativeHazardsExplicit = true;
+		} else if(strcmp(arguments[a], "--creative-hazards") == 0) {
+			allowCreativeHazards = true;
+			creativeHazardsExplicit = true;
 		}
 	}
 }
@@ -79,4 +85,10 @@ int ArgumentsSettings::getGameType() {
 
 int ArgumentsSettings::getPort() {
 	return port;
+}
+bool ArgumentsSettings::getAllowCreativeHazards() {
+	return allowCreativeHazards;
+}
+bool ArgumentsSettings::hasExplicitCreativeHazards() {
+	return creativeHazardsExplicit;
 }

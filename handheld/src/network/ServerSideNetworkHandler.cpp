@@ -1,5 +1,6 @@
 
 #include "ServerSideNetworkHandler.h"
+#include "../world/Facing.h"
 #include "../world/level/Level.h"
 #include "../world/entity/player/Player.h"
 #include "../world/entity/player/Inventory.h"
@@ -549,6 +550,10 @@ void ServerSideNetworkHandler::onReady_ClientGeneration(const RakNet::RakNetGUID
 	SetTimePacket(level->getTime()).write(&bitStream);
 	rakPeer->Send(&bitStream, HIGH_PRIORITY, RELIABLE_ORDERED, 0, source, false);
 
+	bitStream.Reset();
+	AdventureSettingsPacket(level->adventureSettings).write(&bitStream);
+	rakPeer->Send(&bitStream, HIGH_PRIORITY, RELIABLE_ORDERED, 0, source, false);
+
 	// send all pre-existing players to the new player
 	const PlayerList& players = level->players;
 	for (unsigned int i = 0; i < players.size(); i++) {
@@ -817,8 +822,15 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, PlayerEq
 	// Creative mode: fake held item in slot 9 (creative inventory is never saved)
 	int slot = Inventory::MAX_SELECTION_SIZE;
 	if (slot >= 0) {
-		if (packet->itemId == 0) {
+		bool blockedHazard = !level->adventureSettings.allowCreativeHazards
+			&& (packet->itemId == Item::flintAndSteel->id
+				|| packet->itemId == Tile::water->id
+				|| packet->itemId == Tile::calmWater->id
+				|| packet->itemId == Tile::lava->id
+				|| packet->itemId == Tile::calmLava->id);
+		if (packet->itemId == 0 || blockedHazard) {
 			player->inventory->clearSlot(slot);
+			if (blockedHazard) return;
 		} else {
 			ItemInstance newItem(packet->itemId, 128, packet->itemAuxValue);
 			player->inventory->replaceSlot(slot, &newItem);
@@ -906,6 +918,25 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, UseItemP
 			Tile* t = Tile::tiles[level->getTile(x, y, z)];
 
 			if (t == Tile::invisible_bedrock) return;
+			if (minecraft->isCreativeMode() && !level->adventureSettings.allowCreativeHazards) {
+				int pid = packet->item.id;
+				if (pid == Item::flintAndSteel->id
+					|| pid == Tile::water->id || pid == Tile::calmWater->id
+					|| pid == Tile::lava->id || pid == Tile::calmLava->id) {
+					level->sendTileUpdated(x, y, z);
+					int ax = x, ay = y, az = z;
+					switch (packet->face) {
+						case Facing::DOWN:  ay--; break;
+						case Facing::UP:    ay++; break;
+						case Facing::NORTH: az--; break;
+						case Facing::SOUTH: az++; break;
+						case Facing::WEST:  ax--; break;
+						case Facing::EAST:  ax++; break;
+					}
+					level->sendTileUpdated(ax, ay, az);
+					return;
+				}
+			}
 			if (t && t->use(level, x, y, z, player)) return;
 			if (packet->item.isNull()) return;
 

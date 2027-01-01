@@ -32,6 +32,13 @@ public:
     }
 
     bool useOn(ItemInstance* instance, Player* player, Level* level, int x, int y, int z, int face, float clickX, float clickY, float clickZ) {
+		if ((tileId == Tile::water->id || tileId == Tile::calmWater->id
+			|| tileId == Tile::lava->id || tileId == Tile::calmLava->id)
+			&& !level->adventureSettings.allowCreativeHazards
+			&& ((player && player->abilities.instabuild)
+				|| (level->getLevelData() && level->getLevelData()->getGameType() == GameType::Creative))) {
+			return false;
+		}
 		if (level->adventureSettings.immutableWorld) {
 			const Tile* tile = Tile::tiles[tileId];
 			if (tileId != ((Tile*)Tile::leaves)->id

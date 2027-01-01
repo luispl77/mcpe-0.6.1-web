@@ -2263,6 +2263,7 @@ AdventureSettings::AdventureSettings()
 	noPvM(false),
 	noMvP(false),
 	immutableWorld(false),
-	showNameTags(true)
+	showNameTags(true),
+	allowCreativeHazards(true)
 {
 }

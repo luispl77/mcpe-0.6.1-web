@@ -14,6 +14,7 @@ public:
 		NoMvP			= 8,
 		StaticTime		= 16,
 		ShowNameTags	= 32,
+		NoCreativeHazards = 64,
 	};
 
 	AdventureSettingsPacket() {}
@@ -27,6 +28,7 @@ public:
 		set(NoMvP,			settings.noMvP);
 		set(StaticTime,		!settings.doTickTime);
 		set(ShowNameTags,	settings.showNameTags);
+		set(NoCreativeHazards,	!settings.allowCreativeHazards);
 	}
 
 	void write(RakNet::BitStream* bitStream)
@@ -53,6 +55,7 @@ public:
 		adventureSettings.noMvP			= isSet(NoMvP);
 		adventureSettings.doTickTime	= !isSet(StaticTime);
 		adventureSettings.showNameTags	= isSet(ShowNameTags);
+		adventureSettings.allowCreativeHazards = !isSet(NoCreativeHazards);
 	}
 
 	unsigned int flags;

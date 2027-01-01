@@ -59,6 +59,7 @@ typedef struct AdventureSettings {
 	bool noMvP;
     bool immutableWorld;
 	bool showNameTags;
+	bool allowCreativeHazards;
 } AdventureSettings;
 
 class Level: public LevelSource

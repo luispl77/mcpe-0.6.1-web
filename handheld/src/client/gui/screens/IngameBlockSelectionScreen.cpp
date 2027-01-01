@@ -33,7 +33,7 @@ IngameBlockSelectionScreen::IngameBlockSelectionScreen()
 void IngameBlockSelectionScreen::init()
 {
 	Inventory* inventory = minecraft->player->inventory;
-	InventoryCols = minecraft->isCreativeMode()? 13 : 9;
+	InventoryCols = minecraft->isCreativeMode()? ((width >= 288) ? 14 : 13) : 9;
 	InventorySize = inventory->getContainerSize() - Inventory::MAX_SELECTION_SIZE;
 	InventoryRows = 1 + (InventorySize - 1) / InventoryCols;
 
@@ -98,7 +98,7 @@ void IngameBlockSelectionScreen::renderSlots()
 			// first 8 slots
 			blit(x, y, 0, 0, 182-20, 22);
 			// last k slots
-			const int k = 5;
+			const int k = InventoryCols - 8;
 			const int w = k * 20;
 			blit(x + 162, y, 182-w, 0, w, 22);
 		}

@@ -182,19 +182,14 @@ void ItemRenderer::renderGuiItem(Font* font, Textures* textures, const ItemInsta
 
 	if (i < 0) {
 		Tesselator& t = Tesselator::instance;
-		if (!t.isOverridden())
-			renderGuiItemCorrect(font, textures, item, int(x), int(y));
-		else {
-			// @huge @attn @todo @fix:	This is just guess-works..
-			//							it we're batching for saving the
-			//							buffer, this will fail miserably
+		bool wasOverridden = t.isOverridden();
+		if (wasOverridden)
 			t.endOverrideAndDraw();
-			glDisable2(GL_TEXTURE_2D);
-			fillRect(t, x, y, w, h, 0xff0000);
-			glEnable2(GL_TEXTURE_2D);
-			renderGuiItemCorrect(font, textures, item, int(x), int(y));
+		glEnable2(GL_BLEND);
+		glColor4f2(1, 1, 1, 1);
+		renderGuiItemCorrect(font, textures, item, int(x), int(y));
+		if (wasOverridden)
 			t.beginOverride();
-		}
 		return;
 	}
 

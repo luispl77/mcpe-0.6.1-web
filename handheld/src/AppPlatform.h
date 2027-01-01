@@ -107,7 +107,8 @@ public:
 	    USERINPUT convention -- NOTINITED while it is still going. */
 	virtual bool canCreateServers() { return false; }
 	virtual void createServer(const std::string& name, const std::string& mode,
-	                          const std::string& seed, const std::string& password) {}
+	                          const std::string& seed, const std::string& password,
+	                          bool allowCreativeHazards = true) {}
 	virtual int  createServerStatus() { return 0; }
 
 	/** Managing one that already exists.

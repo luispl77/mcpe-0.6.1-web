@@ -339,6 +339,10 @@ function freePort() {
  * see and cannot join is gone as far as anyone playing is concerned. */
 let leaving = false;
 
+function defaultCreativeHazards(id) {
+	return id !== 'global-creative';
+}
+
 function publish() {
 	if (leaving) return;
 	const list = [];
@@ -346,6 +350,7 @@ function publish() {
 		const players = s.child && Array.isArray(s.activePlayers) ? s.activePlayers : [];
 		list.push({
 			id: s.id, name: s.name, world: s.world, mode: s.mode, seed: s.seed,
+			creativeHazards: s.creativeHazards !== false,
 			host: '127.0.0.1', port: s.port, up: !!s.child,
 			players: players, playerCount: players.length, maxPlayers: 16,
 			salt: s.salt, passwordHash: s.passwordHash,
@@ -468,7 +473,8 @@ function start(entry) {
 		'--leveldir', entry.id,
 		'--levelname', entry.name,
 		'--gamemode', entry.mode === 'survival' ? 'survival' : 'creative'
-	].concat(entry.seed ? ['--seed', entry.seed] : []), { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
+	].concat(entry.seed ? ['--seed', entry.seed] : [])
+	 .concat(entry.mode !== 'survival' && entry.creativeHazards === false ? ['--no-creative-hazards'] : []), { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
 
 	relay(child.stdout, entry);
 	relay(child.stderr, entry);
@@ -870,6 +876,7 @@ const server = http.createServer((req, res) => {
 				 * written into level.dat at generation, so changing it here
 				 * later would just be a lie the board told about the world. */
 				mode: body.mode === 'survival' ? 'survival' : 'creative',
+				creativeHazards: body.creativeHazards === false ? false : defaultCreativeHazards(id),
 				/* Numeric seeds stay as numbers (including "0"); text seeds like
 				 * "nyan" are hashed with MCPE 0.6.1 Util::hashCode into a safe
 				 * integer string. Empty means the server picks one. */
@@ -1087,6 +1094,7 @@ function restore() {
 			world: cleanName(entry.world) || 'dedicated',
 			port: port,
 			mode: entry.mode === 'survival' ? 'survival' : 'creative',
+			creativeHazards: typeof entry.creativeHazards === 'boolean' ? entry.creativeHazards : defaultCreativeHazards(id),
 			seed: parseMcpeSeed(entry.seed),
 			salt: typeof entry.salt === 'string' ? entry.salt : '',
 			passwordHash: typeof entry.passwordHash === 'string' ? entry.passwordHash : '',

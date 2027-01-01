@@ -15,6 +15,8 @@ public:
 	int getGameType();
 	/// Blank means the server picks one from the clock, as it always did.
 	std::string getSeed();
+	bool getAllowCreativeHazards();
+	bool hasExplicitCreativeHazards();
 private:
 	std::string cachePath;
 	std::string externalPath;
@@ -25,6 +27,8 @@ private:
 	int port;
 	int gameType;
 	std::string seed;
+	bool allowCreativeHazards;
+	bool creativeHazardsExplicit;
 };
 
 #endif

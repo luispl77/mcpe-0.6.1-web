@@ -1065,6 +1065,12 @@ void ClientSideNetworkHandler::handle(const RakNet::RakNetGUID& source, Adventur
 	//assert(level != NULL && "level is NULL @ handle(AdventureSettingsPacket*)");
 
     packet->fillIn(level->adventureSettings);
+	if (minecraft && minecraft->player && minecraft->player->inventory) {
+		minecraft->player->inventory->setCreativeHazards(level->adventureSettings.allowCreativeHazards);
+#ifndef STANDALONE_SERVER
+		minecraft->gui.inventoryUpdated();
+#endif
+	}
 }
 
 void ClientSideNetworkHandler::clearChunksLoaded()

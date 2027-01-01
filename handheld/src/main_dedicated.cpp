@@ -60,6 +60,7 @@ int main(int numArguments, char* pszArgs[]) {
 		printf("--help - Shows this message.\n");
 		printf("--port - The port to run the server on. [default: %d]\n", defaultSettings.getPort());
 		printf("--gamemode - survival or creative. [default: creative]\n");
+		printf("--no-creative-hazards - disable Flint & Steel, Water, and Lava in Creative.\n");
 		printf("--seed - world seed, blank for one from the clock.\n");
 		printf("--serverkey - The key that the server should use for API calls. [default: \"%s\"]\n", defaultSettings.getServerKey().c_str());
 		printf("-------------------------------------------------------\n");
@@ -96,6 +97,12 @@ int main(int numArguments, char* pszArgs[]) {
 	                       aSettings.getGameType() == 0 ? GameType::Survival : GameType::Creative);
 	float startTime = getTimeS();
 	((MAIN_CLASS*)g_app)->selectLevel(aSettings.getLevelDir(), aSettings.getLevelName(),  settings);
+	if (((MAIN_CLASS*)g_app)->level) {
+		bool allowHazards = aSettings.getAllowCreativeHazards();
+		if (!aSettings.hasExplicitCreativeHazards() && aSettings.getLevelDir() == "global-creative")
+			allowHazards = false;
+		((MAIN_CLASS*)g_app)->level->adventureSettings.allowCreativeHazards = allowHazards;
+	}
 	((MAIN_CLASS*)g_app)->hostMultiplayer(aSettings.getPort());
 
 	std::cout << "Level has been generated in " << getTimeS() - startTime << std::endl;

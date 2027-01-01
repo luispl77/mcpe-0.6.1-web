@@ -57,7 +57,12 @@ public:
 	bool use(Level* level, int x, int y, int z, Player* player) {
 		ItemInstance* carried = player->getSelectedItem();
 		if (carried && carried->id == Item::flintAndSteel->id) {
-			carried->hurt(1);
+			bool isCreative = player->abilities.instabuild
+				|| (level->getLevelData() && level->getLevelData()->getGameType() == GameType::Creative);
+			if (isCreative && !level->adventureSettings.allowCreativeHazards)
+				return false;
+			if (!isCreative)
+				carried->hurt(1);
 			destroy(level, x, y, z, EXPLODE_BIT);
 			level->setTile(x, y, z, 0);
 			return true;

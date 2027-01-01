@@ -7,6 +7,8 @@
 #include "../../item/crafting/Recipe.h"
 #include "../../item/CoalItem.h"
 #include "../../level/tile/SandStoneTile.h"
+#include "../../level/Level.h"
+#include "Player.h"
 
 Inventory::Inventory( Player* player, bool creativeMode )
 :   super(	36 + Inventory::MAX_SELECTION_SIZE,
@@ -252,6 +254,12 @@ void Inventory::setupDefault() {
 #endif
 		addItem(new ItemInstance(Item::bow));
 		addItem(new ItemInstance(Item::sign));
+		bool allowHazards = (!player || !player->level || player->level->adventureSettings.allowCreativeHazards);
+		if (allowHazards) {
+			addItem(new ItemInstance(Item::flintAndSteel));
+			addItem(new ItemInstance(Tile::water));
+			addItem(new ItemInstance(Tile::lava));
+		}
 	} else {
 #if defined(WIN32)
 		// Survival
@@ -289,6 +297,55 @@ void Inventory::setupDefault() {
 	}
 
 	//LOGI("Inventory has %d items\n", (int)items.size());
+}
+
+static bool isCreativeHazardItem(const ItemInstance* it) {
+	if (!it) return false;
+	return it->id == Item::flintAndSteel->id
+		|| it->id == Tile::water->id
+		|| it->id == Tile::calmWater->id
+		|| it->id == Tile::lava->id
+		|| it->id == Tile::calmLava->id;
+}
+
+void Inventory::setCreativeHazards(bool allow) {
+	if (!_isCreative) return;
+
+	if (allow) {
+		const int wantedIds[3] = {
+			Item::flintAndSteel->id,
+			Tile::water->id,
+			Tile::lava->id
+		};
+		for (int w = 0; w < 3; ++w) {
+			bool found = false;
+			for (unsigned int i = MAX_SELECTION_SIZE; i < items.size(); ++i) {
+				if (items[i] && items[i]->id == wantedIds[w]) {
+					found = true;
+					break;
+				}
+			}
+			if (!found) {
+				ItemInstance* inst = new ItemInstance(wantedIds[w], 5, 0);
+				addItem(inst);
+			}
+		}
+		return;
+	}
+
+	for (int idx = (int)items.size() - 1; idx >= MAX_SELECTION_SIZE; --idx) {
+		if (!isCreativeHazardItem(items[idx])) continue;
+		delete items[idx];
+		items.erase(items.begin() + idx);
+		for (int k = 0; k < MAX_SELECTION_SIZE; ++k) {
+			if (linkedSlots[k].inventorySlot == idx) {
+				linkedSlots[k].inventorySlot = (items.size() > (unsigned int)MAX_SELECTION_SIZE) ? MAX_SELECTION_SIZE : -1;
+			} else if (linkedSlots[k].inventorySlot > idx) {
+				linkedSlots[k].inventorySlot--;
+			}
+		}
+	}
+	numTotalSlots = (int)items.size();
 }
 
 void Inventory::clearInventoryWithDefault()

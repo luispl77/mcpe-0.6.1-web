@@ -57,7 +57,8 @@ public:
 	/// Dedicated worlds, when the page has been given a manager to talk to.
 	bool canCreateServers();
 	void createServer(const std::string& name, const std::string& mode,
-	                  const std::string& seed, const std::string& password);
+	                  const std::string& seed, const std::string& password,
+	                  bool allowCreativeHazards = true);
 	int  createServerStatus();
 
 	bool canManageServer(unsigned int route);

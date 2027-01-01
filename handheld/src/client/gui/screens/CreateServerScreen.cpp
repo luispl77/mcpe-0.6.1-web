@@ -6,16 +6,19 @@
 
 static const int ID_CREATE = 1;
 static const int ID_CANCEL = 2;
-static const int ID_MODE   = 3;
+static const int ID_MODE    = 3;
+static const int ID_HAZARDS = 4;
 
 CreateServerScreen::CreateServerScreen()
 :	bCreate(NULL),
 	bCancel(NULL),
 	bMode(NULL),
+	bHazards(NULL),
 	tName(10, ""),
 	tSeed(11, ""),
 	tPassword(12, ""),
 	creative(false),
+	creativeHazards(true),
 	_state(STATE_EDITING)
 {
 	tName.placeholder = "Server name";
@@ -34,16 +37,19 @@ CreateServerScreen::~CreateServerScreen()
 	delete bCreate;
 	delete bCancel;
 	delete bMode;
+	delete bHazards;
 }
 
 void CreateServerScreen::init()
 {
 	bCreate = new Touch::TButton(ID_CREATE, "Create");
 	bCancel = new Touch::TButton(ID_CANCEL, "Cancel");
-	bMode   = new Touch::TButton(ID_MODE,   "");
+	bMode    = new Touch::TButton(ID_MODE,    "");
+	bHazards = new Touch::TButton(ID_HAZARDS, "");
 	updateModeLabel();
 
 	buttons.push_back(bMode);
+	buttons.push_back(bHazards);
 	buttons.push_back(bCreate);
 	buttons.push_back(bCancel);
 
@@ -90,10 +96,31 @@ void CreateServerScreen::setupPositions()
 	tSeed.y     = top + pitch;
 	tPassword.y = top + pitch * 2;
 
-	bMode->x = fx;
 	bMode->y = top + pitch * 3;
-	bMode->width = fieldW;
 	bMode->height = modeH;
+	if (creative) {
+		const int totalW = labelSpace + fieldW;
+		const int gapX = 6;
+		const int modeW = (totalW - gapX) / 2 - 2;
+		const int hazW = totalW - gapX - modeW;
+		bMode->x = groupX;
+		bMode->width = modeW;
+		bHazards->x = groupX + modeW + gapX;
+		bHazards->y = bMode->y;
+		bHazards->width = hazW;
+		bHazards->height = modeH;
+		bHazards->visible = true;
+		bHazards->active = true;
+	} else {
+		bMode->x = fx;
+		bMode->width = fieldW;
+		bHazards->x = fx;
+		bHazards->y = bMode->y;
+		bHazards->width = 0;
+		bHazards->height = 0;
+		bHazards->visible = false;
+		bHazards->active = false;
+	}
 
 	bCreate->width = bCancel->width = 96;
 	bCreate->height = bCancel->height = 24;
@@ -106,6 +133,8 @@ void CreateServerScreen::updateModeLabel()
 {
 	if (bMode)
 		bMode->msg = creative ? "Mode: Creative" : "Mode: Survival";
+	if (bHazards)
+		bHazards->msg = creativeHazards ? "TNT/Liquids: On" : "TNT/Liquids: Off";
 }
 
 void CreateServerScreen::buttonClicked(Button* button)
@@ -115,6 +144,13 @@ void CreateServerScreen::buttonClicked(Button* button)
 
 	if (button->id == ID_MODE) {
 		creative = !creative;
+		updateModeLabel();
+		setupPositions();
+		return;
+	}
+
+	if (button->id == ID_HAZARDS && creative) {
+		creativeHazards = !creativeHazards;
 		updateModeLabel();
 		return;
 	}
@@ -137,7 +173,8 @@ void CreateServerScreen::buttonClicked(Button* button)
 		minecraft->platform()->createServer(tName.text,
 		                                    creative ? "creative" : "survival",
 		                                    tSeed.text,
-		                                    tPassword.text);
+		                                    tPassword.text,
+		                                    creative ? creativeHazards : true);
 		_state = STATE_SENDING;
 	}
 }
