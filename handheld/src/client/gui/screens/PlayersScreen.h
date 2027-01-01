@@ -179,7 +179,8 @@ private:
 	float _chatScroll; // pixels scrolled UP from bottom (0 = pinned to newest)
 	float _chatScrollVel;
 	bool _chatDragging;
-	int _chatDragLastY;
+	int _chatDragPointerId;
+	float _chatDragLastY;
 	double _chatLastFrameTime;
 
 	int _lastSendStatus;

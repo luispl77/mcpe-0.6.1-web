@@ -4,7 +4,9 @@
 #include "ProgressScreen.h"
 #include "ServerPasswordScreen.h"
 #include "../Font.h"
+#include "../Gui.h"
 #include "../../Minecraft.h"
+#include "../../renderer/gles.h"
 #include "../../sound/SoundEngine.h"
 #include "../../../AppPlatform.h"
 #include "../../../network/RakNetInstance.h"
@@ -227,7 +229,8 @@ PlayersScreen::PlayersScreen()
 	_chatScroll(0.0f),
 	_chatScrollVel(0.0f),
 	_chatDragging(false),
-	_chatDragLastY(0),
+	_chatDragPointerId(-1),
+	_chatDragLastY(0.0f),
 	_chatLastFrameTime(0.0),
 	_lastSendStatus(0),
 	_chatErrorIsNotice(false),
@@ -362,6 +365,7 @@ void PlayersScreen::setTab(int tab)
 	if (tab < 0 || tab > 2) tab = 1;
 	_activeTab = tab;
 	_chatDragging = false;
+	_chatDragPointerId = -1;
 	_chatScrollVel = 0.0f;
 	_mentionChips.clear();
 
@@ -1011,7 +1015,12 @@ void PlayersScreen::refreshChat()
 			}
 		}
 
+		int prevLineCount = (int)_chatLines.size();
 		rebuildChatLines();
+		if (_chatScroll > 2.0f && (int)_chatLines.size() > prevLineCount) {
+			int lh = (height < 115) ? 10 : 11;
+			_chatScroll += (float)((int)_chatLines.size() - prevLineCount) * (float)lh;
+		}
 		if (_activeTab == 2 && !inDm) {
 			minecraft->platform()->markLobbyChatSeen();
 		}
@@ -1292,7 +1301,18 @@ void PlayersScreen::mouseClicked(int x, int y, int buttonNum)
 		const int py1 = compact ? (height - 21) : (height - 26);
 		if (y >= py0 && y <= py1) {
 			_chatDragging = true;
-			_chatDragLastY = y;
+			_chatDragPointerId = -1;
+			if (minecraft && minecraft->useTouchscreen()) {
+				int pid = Multitouch::getFirstActivePointerIdEx();
+				if (pid >= 0 && Multitouch::isPointerDown(pid)) {
+					_chatDragPointerId = pid;
+					_chatDragLastY = (float)Multitouch::getY(pid) * Gui::InvGuiScale;
+				} else {
+					_chatDragLastY = (float)Mouse::getY() * Gui::InvGuiScale;
+				}
+			} else {
+				_chatDragLastY = (float)Mouse::getY() * Gui::InvGuiScale;
+			}
 			_chatScrollVel = 0.0f;
 			tChatInput.loseFocus(minecraft);
 			return;
@@ -1305,6 +1325,7 @@ void PlayersScreen::mouseReleased(int x, int y, int buttonNum)
 {
 	if (buttonNum == MouseAction::ACTION_LEFT && _chatDragging) {
 		_chatDragging = false;
+		_chatDragPointerId = -1;
 		return;
 	}
 	Screen::mouseReleased(x, y, buttonNum);
@@ -1507,17 +1528,42 @@ void PlayersScreen::renderChatPanel(int xm, int ym)
 	if (maxScroll < 0.0f) maxScroll = 0.0f;
 
 	if (_chatDragging) {
-		int dy = ym - _chatDragLastY;
-		_chatDragLastY = ym;
-		if (dy != 0) {
-			_chatScroll += (float)dy;
-			float instVel = (float)dy / dt;
-			_chatScrollVel = _chatScrollVel * 0.45f + instVel * 0.55f;
+		bool pointerDown = false;
+		float curY = _chatDragLastY;
+		if (_chatDragPointerId >= 0) {
+			if (Multitouch::isPointerDown(_chatDragPointerId)) {
+				curY = (float)Multitouch::getY(_chatDragPointerId) * Gui::InvGuiScale;
+				pointerDown = true;
+			}
+		} else if (Mouse::isButtonDown(MouseAction::ACTION_LEFT)) {
+			curY = (float)Mouse::getY() * Gui::InvGuiScale;
+			pointerDown = true;
 		}
-	} else if (fabs(_chatScrollVel) > 4.0f) {
+		if (!pointerDown) {
+			// Pointer already lifted between 20Hz ticks (before mouseReleased runs);
+			// stop dragging cleanly without reading GameRenderer's -9999 sentinel.
+			_chatDragging = false;
+			_chatDragPointerId = -1;
+		} else {
+			float dy = curY - _chatDragLastY;
+			_chatDragLastY = curY;
+			if (fabsf(dy) > 0.001f) {
+				_chatScroll += dy;
+				float instVel = dy / dt;
+				if (instVel > 900.0f) instVel = 900.0f;
+				if (instVel < -900.0f) instVel = -900.0f;
+				_chatScrollVel = _chatScrollVel * 0.4f + instVel * 0.6f;
+			} else {
+				// Finger paused while still down: bleed velocity so release stays put
+				_chatScrollVel *= powf(0.001f, dt);
+				if (fabsf(_chatScrollVel) < 4.0f) _chatScrollVel = 0.0f;
+			}
+		}
+	}
+	if (!_chatDragging && fabsf(_chatScrollVel) > 4.0f) {
 		_chatScroll += _chatScrollVel * dt;
-		_chatScrollVel *= powf(0.05f, dt);
-		if (fabs(_chatScrollVel) <= 4.0f) _chatScrollVel = 0.0f;
+		_chatScrollVel *= powf(0.04f, dt);
+		if (fabsf(_chatScrollVel) <= 4.0f) _chatScrollVel = 0.0f;
 	}
 
 	if (_chatScroll < 0.0f) { _chatScroll = 0.0f; _chatScrollVel = 0.0f; }
@@ -1585,28 +1631,45 @@ void PlayersScreen::renderChatPanel(int xm, int ym)
 		std::string emptyMsg = inDm ? ("Direct messages with " + _dmPeer + ". Say hi!") : "No messages yet. Say hi!";
 		drawCenteredString(font, emptyMsg, width / 2, (listTop + listBot) / 2 - 4, 0xff999999);
 	} else {
-		int startY = listBot - totalH + (int)_chatScroll;
-		if (totalH < viewH) startY = listTop + 2;
+		float startYf = (totalH < viewH) ? (float)(listTop + 2) : ((float)(listBot - totalH) + _chatScroll);
+		int startY = (int)floorf(startYf + 0.5f);
 
-		for (unsigned int i = 0; i < _chatLines.size(); ++i) {
-			int ly = startY + (int)i * lineH;
-			if (ly < listTop - 1 || ly + 8 > listBot + 1) continue;
-			const ChatWrappedLine& wl = _chatLines[i];
-			if (wl.mentionsSelf) {
-				fill(px0 + 2, ly - 1, px1 - 4, ly + 9, 0x36ffd84d);
-			}
-			if (wl.isFirst) {
-				int x = px0 + 6;
-				drawString(font, wl.user, x, ly, wl.userColor);
-				int uw = font->width(wl.user);
-				ChatMentions::drawWithMentions(font, wl.body, x + uw, ly, 0xf0f0f0, _accountName, 255, true);
-				if (!wl.age.empty()) {
-					int aw = font->width(wl.age);
-					drawString(font, wl.age, px1 - 6 - aw, ly, 0xff707070);
+		// Scissor-clip the message viewport so lines slide smoothly at top/bottom
+		// instead of popping out of view while still partially visible.
+		GLint scX = (GLint)floorf((float)(px0 + 1) * Gui::GuiScale);
+		GLint scW = (GLint)ceilf((float)(px1 - px0 - 2) * Gui::GuiScale);
+		GLint scTop = (GLint)floorf((float)listTop * Gui::GuiScale);
+		GLint scBot = (GLint)ceilf((float)listBot * Gui::GuiScale);
+		GLint scY = minecraft->height - scBot;
+		GLint scH = scBot - scTop;
+		if (scX < 0) { scW += scX; scX = 0; }
+		if (scY < 0) { scH += scY; scY = 0; }
+		if (scW > 0 && scH > 0) {
+			glEnable2(GL_SCISSOR_TEST);
+			glScissor(scX, scY, scW, scH);
+
+			for (unsigned int i = 0; i < _chatLines.size(); ++i) {
+				int ly = startY + (int)i * lineH;
+				if (ly + lineH <= listTop || ly >= listBot) continue;
+				const ChatWrappedLine& wl = _chatLines[i];
+				if (wl.mentionsSelf) {
+					fill(px0 + 2, ly - 1, px1 - 4, ly + 9, 0x36ffd84d);
 				}
-			} else {
-				ChatMentions::drawWithMentions(font, wl.body, px0 + 12, ly, 0xe0e0e0, _accountName, 255, true);
+				if (wl.isFirst) {
+					int x = px0 + 6;
+					drawString(font, wl.user, x, ly, wl.userColor);
+					int uw = font->width(wl.user);
+					ChatMentions::drawWithMentions(font, wl.body, x + uw, ly, 0xf0f0f0, _accountName, 255, true);
+					if (!wl.age.empty()) {
+						int aw = font->width(wl.age);
+						drawString(font, wl.age, px1 - 6 - aw, ly, 0xff707070);
+					}
+				} else {
+					ChatMentions::drawWithMentions(font, wl.body, px0 + 12, ly, 0xe0e0e0, _accountName, 255, true);
+				}
 			}
+
+			glDisable2(GL_SCISSOR_TEST);
 		}
 
 		if (maxScroll > 1.0f) {

@@ -240,7 +240,8 @@ void OptionsScreen::setupPositions() {
 
 void OptionsScreen::renderSkinPane(int xm, int ym, float a) {
 	if (draggingPreview) {
-		skinPreviewYaw = dragStartYaw + (float)(xm - dragStartX) * 1.6f;
+		if (xm > -1000)
+			skinPreviewYaw = dragStartYaw + (float)(xm - dragStartX) * 1.6f;
 	} else {
 		skinPreviewYaw = (float)getTimeS() * 34.0f;
 	}
