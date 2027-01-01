@@ -1,6 +1,25 @@
 #include "OptionsFile.h"
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
+#if defined(__EMSCRIPTEN__)
+#include <emscripten.h>
+
+EM_JS(void, mcpe_options_save_js, (const char* text), {
+	if (window.mcpeSettings && window.mcpeSettings.save) {
+		window.mcpeSettings.save(UTF8ToString(text));
+	}
+});
+
+EM_JS(char*, mcpe_options_load_js, (), {
+	var s = (window.mcpeSettings && window.mcpeSettings.load) ? (window.mcpeSettings.load() || '') : '';
+	if (!s) return 0;
+	var len = lengthBytesUTF8(s) + 1;
+	var ptr = _malloc(len);
+	stringToUTF8(s, ptr, len);
+	return ptr;
+});
+#endif
 
 OptionsFile::OptionsFile() {
 	// Only a fallback: Minecraft::reloadOptions redirects this to the writable
@@ -18,6 +37,16 @@ void OptionsFile::setDirectory(const std::string& dir) {
 }
 
 void OptionsFile::save(const StringVector& settings) {
+#if defined(__EMSCRIPTEN__)
+	{
+		std::string joined;
+		for (StringVector::const_iterator it = settings.begin(); it != settings.end(); ++it) {
+			joined += *it;
+			joined += "\n";
+		}
+		mcpe_options_save_js(joined.c_str());
+	}
+#endif
 	FILE* pFile = fopen(settingsPath.c_str(), "w");
 	if(pFile != NULL) {
 		for(StringVector::const_iterator it = settings.begin(); it != settings.end(); ++it) {
@@ -29,6 +58,33 @@ void OptionsFile::save(const StringVector& settings) {
 
 StringVector OptionsFile::getOptionStrings() {
 	StringVector returnVector;
+#if defined(__EMSCRIPTEN__)
+	{
+		char* jsText = mcpe_options_load_js();
+		if (jsText != NULL) {
+			char* cur = jsText;
+			while (*cur) {
+				char* nl = strchr(cur, '\n');
+				if (nl) *nl = '\0';
+				char* sep = strchr(cur, ':');
+				if (sep != NULL) {
+					*sep = '\0';
+					char* value = sep + 1;
+					size_t len = strlen(value);
+					while (len > 0 && (value[len-1] == '\r' || value[len-1] == '\n'))
+						value[--len] = '\0';
+					returnVector.push_back(std::string(cur));
+					returnVector.push_back(std::string(value));
+				}
+				if (!nl) break;
+				cur = nl + 1;
+			}
+			free(jsText);
+			if (!returnVector.empty())
+				return returnVector;
+		}
+	}
+#endif
 	// This used to open with "w", which truncates the file and yields a stream
 	// that cannot be read -- so loading options both returned nothing and
 	// destroyed whatever had been saved. Nothing has ever persisted.

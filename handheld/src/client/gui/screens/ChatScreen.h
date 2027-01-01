@@ -29,6 +29,8 @@ public:
 protected:
 	virtual void buttonClicked(Button* button);
 	virtual void mouseClicked(int x, int y, int buttonNum);
+	virtual void mouseReleased(int x, int y, int buttonNum);
+	virtual void mouseWheel(int x, int y, int dy);
 	virtual void keyPressed(int eventKey);
 	virtual void keyboardNewChar(char inputChar);
 
@@ -46,6 +48,11 @@ private:
 	std::vector<ChatMentions::MentionChip> _mentionChips;
 	int _mentionStripY;
 	int _mentionStripH;
+	bool _chatDragActive;
+	bool _chatDragged;
+	int _chatDragStartY;
+	int _chatDragLastY;
+	int _chatDragAccum;
 };
 
 #endif /*NET_MINECRAFT_CLIENT_GUI_SCREENS__ChatScreen_H__*/

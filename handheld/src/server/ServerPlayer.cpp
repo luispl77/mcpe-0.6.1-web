@@ -19,6 +19,11 @@
 #include "../network/packet/AnimatePacket.h"
 #include "../world/level/tile/entity/ChestTileEntity.h"
 #include "../network/packet/HurtArmorPacket.h"
+#include "../network/ServerSideNetworkHandler.h"
+#include "../world/entity/EntityTypes.h"
+#include "../world/entity/projectile/Arrow.h"
+#include "../world/level/Level.h"
+#include "../world/level/material/Material.h"
 
 ServerPlayer::ServerPlayer( Minecraft* minecraft, Level* level )
 :   super(level, minecraft->isCreativeMode()),
@@ -63,6 +68,64 @@ void ServerPlayer::tick() {
 		SetHealthPacket packet(health);
 		_mc->raknetInstance->send(owner, packet);
 	}
+}
+
+void ServerPlayer::die(Entity* source) {
+	super::die(source);
+
+	if (!_mc || !_mc->netCallback || !level || level->isClientSide)
+		return;
+
+	std::string victim = name.empty() ? std::string("Player") : name;
+	std::string msg;
+
+	if (source != NULL) {
+		if (source->isPlayer()) {
+			Player* killer = (Player*)source;
+			std::string kname = killer->name.empty() ? std::string("a player") : killer->name;
+			msg = victim + " was slain by " + kname;
+		} else if (source->getEntityTypeId() == EntityTypes::IdArrow) {
+			Arrow* arrow = (Arrow*)source;
+			Entity* shooter = arrow->ownerId ? level->getEntity(arrow->ownerId) : NULL;
+			if (shooter && shooter->isPlayer()) {
+				Player* kp = (Player*)shooter;
+				msg = victim + " was shot by " + (kp->name.empty() ? std::string("a player") : kp->name);
+			} else if (shooter && shooter->getEntityTypeId() == MobTypes::Skeleton) {
+				msg = victim + " was shot by a Skeleton";
+			} else {
+				msg = victim + " was shot";
+			}
+		} else if (source->getEntityTypeId() == EntityTypes::IdPrimedTnt) {
+			msg = victim + " blew up";
+		} else if (source->isMob()) {
+			switch (source->getEntityTypeId()) {
+			case MobTypes::Zombie:    msg = victim + " was slain by a Zombie"; break;
+			case MobTypes::Spider:    msg = victim + " was slain by a Spider"; break;
+			case MobTypes::Skeleton:  msg = victim + " was shot by a Skeleton"; break;
+			case MobTypes::Creeper:   msg = victim + " was blown up by a Creeper"; break;
+			case MobTypes::PigZombie: msg = victim + " was slain by a Zombie Pigman"; break;
+			default:                  msg = victim + " was slain"; break;
+			}
+		} else {
+			msg = victim + " died";
+		}
+	} else {
+		if (isInLava() || onFire > 0) {
+			msg = victim + " burned to death";
+		} else if (isUnderLiquid(Material::water) || airSupply <= 0) {
+			msg = victim + " drowned";
+		} else if (isInWall()) {
+			msg = victim + " suffocated in a wall";
+		} else if (fallDistance > 3.0f) {
+			msg = victim + " fell from a high place";
+		} else if (y < -4.0f) {
+			msg = victim + " fell out of the world";
+		} else {
+			msg = victim + " died";
+		}
+	}
+
+	((ServerSideNetworkHandler*)_mc->netCallback)->displayGameMessage(msg);
 }
 
 void ServerPlayer::take( Entity* e, int orgCount ) {

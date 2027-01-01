@@ -21,8 +21,10 @@
 #include "../../world/item/Item.h"
 #include "../../world/item/ItemInstance.h"
 #include "../../platform/input/Mouse.h"
+#include "../../platform/input/Keyboard.h"
 #include "../../world/level/Level.h"
 #include "../../world/PosTranslator.h"
+#include <algorithm>
 
 float Gui::InvGuiScale = 1.0f / 3.0f;
 float Gui::GuiScale = 1.0f / Gui::InvGuiScale;
@@ -45,7 +47,9 @@ Gui::Gui(Minecraft* minecraft)
 	_currentDropTicks(-1),
 	_currentDropSlot(-1),
 	MAX_MESSAGE_WIDTH(200),
-	itemNameOverlayTime(2)
+	itemNameOverlayTime(2),
+	_chatScroll(0),
+	_playerListToggled(false)
 {
 	glGenBuffers2(1, &_inventoryRc.vboId);
 	glGenBuffers2(1, &rcFeedbackInner.vboId);
@@ -113,8 +117,11 @@ void Gui::render(float a, bool mouseFree, int xMouse, int yMouse) {
 	#endif /*APPLE_DEMO_PROMOTION*/
 	glEnable(GL_BLEND);
 	bool isChatting = (minecraft->screen != NULL && minecraft->screen->isChatScreen());
-	unsigned int max = isChatting ? 12 : 6;
+	unsigned int max = isChatting ? 24 : 6;
 	renderChatMessages(screenHeight, max, isChatting, font);
+	if (!minecraft->options.hideGui) {
+		renderPlayerCountAndList(screenWidth, screenHeight, font);
+	}
 #if !defined(RPI)
 	renderOnSelectItemNameText(screenWidth, font, ySlot);
 #endif
@@ -183,6 +190,16 @@ RectangleArea Gui::getRectangleArea(int extendSide) {
 
 void Gui::handleClick(int button, int x, int y) {
 	if (button != MouseAction::ACTION_LEFT)	return;
+
+	if (hitPlayerBadge(x, y)) {
+		if (!minecraft->useTouchscreen()) {
+			togglePlayerList();
+		}
+		return;
+	}
+	if (_playerListToggled) {
+		_playerListToggled = false;
+	}
 
 	int slot = getSlotIdAt(x, y);
 	if (slot != -1)
@@ -264,8 +281,210 @@ void Gui::addMessage(const std::string& _string) {
 	message.message = string;
 	message.ticks = 0;
 	guiMessages.insert(guiMessages.begin(), message);
-	while (guiMessages.size() > 30) {
+	if (_chatScroll > 0) {
+		_chatScroll++;
+	}
+	while (guiMessages.size() > 250) {
 		guiMessages.pop_back();
+	}
+}
+
+void Gui::addHistoryMessage(const std::string& _string) {
+	if (!minecraft->font || _string.empty())
+		return;
+	std::string string = _string;
+	while (minecraft->font->width(string) > MAX_MESSAGE_WIDTH) {
+		unsigned int i = 1;
+		while (i < string.length() && minecraft->font->width(string.substr(0, i + 1)) <= MAX_MESSAGE_WIDTH) {
+			i++;
+		}
+		addHistoryMessage(string.substr(0, i));
+		string = string.substr(i);
+	}
+	GuiMessage message;
+	message.message = string;
+	message.ticks = 20 * 10 + 1; // Already faded on closed HUD; visible immediately when chat opens
+	guiMessages.insert(guiMessages.begin(), message);
+	while (guiMessages.size() > 250) {
+		guiMessages.pop_back();
+	}
+}
+
+void Gui::clearMessages() {
+	guiMessages.clear();
+	_chatScroll = 0;
+	_playerListToggled = false;
+}
+
+void Gui::scrollChat(int delta) {
+	_chatScroll += delta;
+	if (_chatScroll < 0) _chatScroll = 0;
+	int maxOff = (int)guiMessages.size() - 1;
+	if (maxOff < 0) maxOff = 0;
+	if (_chatScroll > maxOff) _chatScroll = maxOff;
+}
+
+void Gui::resetChatScroll() {
+	_chatScroll = 0;
+}
+
+bool Gui::isPlayerListVisible() const {
+	if (!minecraft || !minecraft->level) return false;
+	if (_playerListToggled) return true;
+	if (!minecraft->screen && Keyboard::isKeyDown(9)) return true;
+	return false;
+}
+
+void Gui::togglePlayerList() {
+	_playerListToggled = !_playerListToggled;
+}
+
+void Gui::closePlayerList() {
+	_playerListToggled = false;
+}
+
+void Gui::getPlayerBadgeRect(int& x0, int& y0, int& x1, int& y1) const {
+	if (!minecraft || !minecraft->font) {
+		x0 = y0 = x1 = y1 = 0;
+		return;
+	}
+	const int screenWidth = (int)(minecraft->width * InvGuiScale);
+	int count = 1;
+	if (minecraft->level && !minecraft->level->players.empty())
+		count = (int)minecraft->level->players.size();
+	char buf[32];
+	if (minecraft->useTouchscreen())
+		snprintf(buf, sizeof(buf), "%d", count);
+	else
+		snprintf(buf, sizeof(buf), "%d online", count);
+	int tw = minecraft->font->width(buf);
+	int w = tw + 13; // 4px pad + 3px dot + 3px gap + text + 3px pad
+	int h = 12;
+	if (minecraft->useTouchscreen()) {
+		// Top-center: clear of hearts/armor (top-left) and Chat/Pause buttons (top-right).
+		x0 = (screenWidth - w) / 2;
+		y0 = 3;
+	} else {
+		// Top-right corner: completely open sky on desktop.
+		x0 = screenWidth - w - 4;
+		y0 = 4;
+	}
+	x1 = x0 + w;
+	y1 = y0 + h;
+}
+
+bool Gui::hitPlayerBadge(int screenPxX, int screenPxY) const {
+	if (!minecraft || !minecraft->level || minecraft->options.hideGui)
+		return false;
+	int gx = (int)(screenPxX * InvGuiScale);
+	int gy = (int)(screenPxY * InvGuiScale);
+	int x0, y0, x1, y1;
+	getPlayerBadgeRect(x0, y0, x1, y1);
+	// Generous 3px tap padding around the compact badge
+	return gx >= (x0 - 3) && gx <= (x1 + 3) && gy >= (y0 - 3) && gy <= (y1 + 3);
+}
+
+void Gui::renderPlayerCountAndList(const int screenWidth, const int screenHeight, Font* font) {
+	if (!minecraft || !minecraft->level || !font)
+		return;
+	// Don't draw over full-screen menus (only HUD + ChatScreen)
+	if (minecraft->screen && !minecraft->screen->isChatScreen())
+		return;
+
+	std::vector<std::string> names;
+	for (unsigned int i = 0; i < minecraft->level->players.size(); ++i) {
+		Player* p = minecraft->level->players[i];
+		if (!p || p->removed) continue;
+		std::string n = p->name.empty() ? std::string("Player") : p->name;
+		bool dup = false;
+		for (unsigned int j = 0; j < names.size(); ++j) {
+			if (names[j] == n) { dup = true; break; }
+		}
+		if (!dup) names.push_back(n);
+	}
+	if (names.empty() && minecraft->player) {
+		names.push_back(minecraft->player->name.empty() ? std::string("Player") : minecraft->player->name);
+	}
+	std::sort(names.begin(), names.end());
+	// Put Owner (luis) right at the top of the player list
+	for (unsigned int i = 0; i < names.size(); ++i) {
+		if (ChatMentions::isOwnerName(names[i]) && i > 0) {
+			std::string ownerName = names[i];
+			names.erase(names.begin() + i);
+			names.insert(names.begin(), ownerName);
+			break;
+		}
+	}
+
+	int count = (int)names.size();
+	int x0, y0, x1, y1;
+	getPlayerBadgeRect(x0, y0, x1, y1);
+
+	bool listOpen = isPlayerListVisible();
+	// Subtle, borderless translucent HUD strip so it blends cleanly with the world
+	if (listOpen) {
+		fill(x0, y0, x1, y1, 0x68101410);
+	} else {
+		fill(x0, y0, x1, y1, 0x34000000);
+	}
+	// Tiny muted emerald dot
+	fill(x0 + 4, y0 + 5, x0 + 6, y0 + 7, count > 1 ? 0xd866dd66 : 0xb088cc88);
+
+	char cbuf[32];
+	if (minecraft->useTouchscreen())
+		snprintf(cbuf, sizeof(cbuf), "%d", count);
+	else
+		snprintf(cbuf, sizeof(cbuf), "%d online", count);
+	font->drawShadow(cbuf, (float)(x0 + 9), (float)(y0 + 2), listOpen ? 0xfff0f0f0 : 0xd0e2e2e2);
+
+	if (!listOpen)
+		return;
+
+	std::string selfName = (minecraft->player && !minecraft->player->name.empty())
+		? minecraft->player->name : std::string();
+
+	char hdr[48];
+	snprintf(hdr, sizeof(hdr), count == 1 ? "1 Player Online" : "%d Players Online", count);
+	int cols = (count > 8) ? 2 : 1;
+	int rows = (count + cols - 1) / cols;
+	int maxNameW = font->width(hdr);
+	int ownerTagW = font->width("OWNER") + 10;
+	for (unsigned int i = 0; i < names.size(); ++i) {
+		int nw = font->width(names[i]) + 10;
+		if (ChatMentions::isOwnerName(names[i])) nw += ownerTagW;
+		if (nw > maxNameW) maxNameW = nw;
+	}
+	int colW = (cols == 2) ? Mth::Max(72, Mth::Min(110, maxNameW + 8)) : Mth::Max(96, Mth::Min(160, maxNameW + 14));
+	int panelW = cols * colW + 12;
+	if (panelW > screenWidth - 16) panelW = screenWidth - 16;
+	int rowH = 11;
+	int maxVisibleRows = Mth::Max(3, (screenHeight - 48) / rowH);
+	int shownRows = Mth::Min(rows, maxVisibleRows);
+	int panelH = 16 + shownRows * rowH + 4;
+	int px0 = (screenWidth - panelW) / 2;
+	int py0 = 19;
+
+	fill(px0 - 1, py0 - 1, px0 + panelW + 1, py0 + panelH + 1, 0x38ffffff);
+	fill(px0, py0, px0 + panelW, py0 + panelH, 0xa8101010);
+	fill(px0 + 4, py0 + 13, px0 + panelW - 4, py0 + 14, 0x2cffffff);
+	font->drawShadow(hdr, (float)(px0 + (panelW - font->width(hdr)) / 2), (float)(py0 + 3), 0xffe8d288);
+
+	for (int idx = 0; idx < count; ++idx) {
+		int col = idx / shownRows;
+		int row = idx % shownRows;
+		if (col >= cols) break;
+		int rx = px0 + 6 + col * colW;
+		int ry = py0 + 17 + row * rowH;
+		bool isOwner = ChatMentions::isOwnerName(names[idx]);
+		bool isSelf = (!selfName.empty() && names[idx] == selfName);
+		int dotCol = isOwner ? 0xffe0b850 : (isSelf ? 0xffe8d270 : 0xff66cc66);
+		int nameCol = isOwner ? 0xfff8eab8 : (isSelf ? 0xfff2e4a8 : 0xffe8e8e8);
+		fill(rx, ry + 3, rx + 2, ry + 5, dotCol);
+		font->drawShadow(names[idx], (float)(rx + 5), (float)ry, nameCol);
+		if (isOwner) {
+			int bx = rx + 5 + font->width(names[idx]) + 5;
+			font->drawShadow("Owner", (float)bx, (float)ry, 0xffd0ad52);
+		}
 	}
 }
 
@@ -689,48 +908,91 @@ void Gui::renderOnSelectItemNameText( const int screenWidth, Font* font, int ySl
 }
 
 void Gui::renderChatMessages( const int screenHeight, unsigned int max, bool isChatting, Font* font ) {
-	//        if (minecraft.screen instanceof ChatScreen) {
-	//            max = 20;
-	//            isChatting = true;
-	//        }
-	//
-	//        glEnable(GL_BLEND);
-	//        glBlendFunc2(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-	//        glDisable(GL_ALPHA_TEST);
-	//
-	//        glPushMatrix2();
-	//        glTranslatef2(0, screenHeight - 48, 0);
-	//        // glScalef2(1.0f / ssc.scale, 1.0f / ssc.scale, 1);
 	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 	const int screenWidth = (int)(minecraft->width * InvGuiScale);
 	int boxW = MAX_MESSAGE_WIDTH;
-	if (boxW > screenWidth - 8) boxW = screenWidth - 8;
-	int baseY = isChatting ? (screenHeight - (minecraft->useTouchscreen() ? 40 : 38)) : (screenHeight - 44);
-	for (unsigned int i = 0; i < guiMessages.size() && i < max; i++) {
-		if (guiMessages.at(i).ticks < 20 * 10 || isChatting) {
-			float t = guiMessages.at(i).ticks / (20 * 10.0f);
-			t = 1 - t;
-			t = t * 10;
-			if (t < 0) t = 0;
-			if (t > 1) t = 1;
-			t = t * t;
-			int alpha = (int) (255 * t);
-			if (isChatting) alpha = 255;
+	if (boxW > screenWidth - 12) boxW = screenWidth - 12;
+	std::string selfName = (minecraft->player && !minecraft->player->name.empty())
+		? minecraft->player->name : std::string();
 
-			if (alpha > 0) {
-				const float x = 4;
-				const float y = (float)(baseY - i * 9);
-				if (y < 6) break;
-				std::string msg = guiMessages.at(i).message;
-				std::string selfName = (minecraft->player && !minecraft->player->name.empty())
-					? minecraft->player->name : std::string();
-				bool pingMe = ChatMentions::containsMentionOf(msg, selfName);
-				int bg = pingMe ? (((alpha / 2) << 24) | 0x3b2b00) : ((alpha / 2) << 24);
-				this->fill(x - 2, y - 1, x + boxW, y + 8, bg);
-				glEnable(GL_BLEND);
-
-				ChatMentions::drawWithMentions(font, msg, (int)x, (int)y, 0xffffff, selfName, alpha, true);
+	if (!isChatting) {
+		int baseY = screenHeight - 44;
+		for (unsigned int i = 0; i < guiMessages.size() && i < max; i++) {
+			if (guiMessages.at(i).ticks < 20 * 10) {
+				float t = guiMessages.at(i).ticks / (20 * 10.0f);
+				t = 1 - t;
+				t = t * 10;
+				if (t < 0) t = 0;
+				if (t > 1) t = 1;
+				t = t * t;
+				int alpha = (int) (255 * t);
+				if (alpha > 0) {
+					const float x = 4;
+					const float y = (float)(baseY - i * 9);
+					if (y < 16) break;
+					std::string msg = guiMessages.at(i).message;
+					bool pingMe = ChatMentions::containsMentionOf(msg, selfName);
+					bool fromOwner = ChatMentions::isOwnerChatLine(msg);
+					int bg = pingMe ? (((alpha / 2) << 24) | 0x3b2b00)
+					       : (fromOwner ? (((alpha / 2) << 24) | 0x2a1f00) : ((alpha / 2) << 24));
+					this->fill(x - 2, y - 1, x + boxW, y + 8, bg);
+					glEnable(GL_BLEND);
+					ChatMentions::drawChatLine(font, msg, (int)x, (int)y, selfName, alpha, true);
+				}
 			}
+		}
+		return;
+	}
+
+	// Scrollable chat history panel when ChatScreen is open
+	const int stripH = minecraft->useTouchscreen() ? 32 : 28;
+	const int baseY = screenHeight - stripH - 22; // room above input bar & mention chips
+	const int topLimit = 18;
+	int visibleLines = (baseY - topLimit) / 9 + 1;
+	if (visibleLines < 3) visibleLines = 3;
+	if (visibleLines > 28) visibleLines = 28;
+
+	int total = (int)guiMessages.size();
+	int maxScroll = total - visibleLines;
+	if (maxScroll < 0) maxScroll = 0;
+	if (_chatScroll > maxScroll) _chatScroll = maxScroll;
+	if (_chatScroll < 0) _chatScroll = 0;
+
+	int linesToDraw = Mth::Min(visibleLines, total - _chatScroll);
+	if (linesToDraw <= 0)
+		return;
+
+	const float x = 4;
+	int topY = baseY - (linesToDraw - 1) * 9 - 2;
+	int botY = baseY + 9;
+	this->fill(x - 2, (float)topY, x + boxW + 6, (float)botY, 0x90000000);
+
+	for (int row = 0; row < linesToDraw; ++row) {
+		int idx = _chatScroll + row;
+		const float y = (float)(baseY - row * 9);
+		std::string msg = guiMessages.at(idx).message;
+		bool pingMe = ChatMentions::containsMentionOf(msg, selfName);
+		bool fromOwner = ChatMentions::isOwnerChatLine(msg);
+		if (pingMe) {
+			this->fill(x - 1, y - 1, x + boxW, y + 8, 0x803b2b00);
+		} else if (fromOwner) {
+			this->fill(x - 1, y - 1, x + boxW, y + 8, 0x552a1f00);
+		}
+		glEnable(GL_BLEND);
+		ChatMentions::drawChatLine(font, msg, (int)x, (int)y, selfName, 255, true);
+	}
+
+	// Slim scrollbar when history exceeds visible lines
+	if (total > visibleLines) {
+		int trackX = (int)x + boxW + 2;
+		int trackTop = topY + 2;
+		int trackH = (botY - topY) - 4;
+		if (trackH > 8) {
+			this->fill((float)trackX, (float)trackTop, (float)(trackX + 2), (float)(trackTop + trackH), 0x40ffffff);
+			int thumbH = Mth::Max(8, (trackH * visibleLines) / total);
+			float ratio = (maxScroll > 0) ? (1.0f - (float)_chatScroll / (float)maxScroll) : 1.0f;
+			int thumbY = trackTop + (int)((trackH - thumbH) * ratio);
+			this->fill((float)trackX, (float)thumbY, (float)(trackX + 2), (float)(thumbY + thumbH), 0xd8ffffff);
 		}
 	}
 }

@@ -24,7 +24,8 @@
 ServerSideNetworkHandler::ServerSideNetworkHandler(Minecraft* minecraft, IRakNetInstance* raknetInstance)
 :	minecraft(minecraft),
 	raknetInstance(raknetInstance),
-	level(NULL)
+	level(NULL),
+	_chatHistoryLoaded(false)
 {
 	allowIncomingConnections(false);
 	rakPeer = raknetInstance->getPeer();
@@ -119,6 +120,100 @@ void ServerSideNetworkHandler::redistributePacket(Packet* packet, const RakNet::
 	rakPeer->Send(&bitStream, packet->priority, packet->reliability, 0, fromPlayer, true);
 }
 
+std::string ServerSideNetworkHandler::getChatHistoryPath() const
+{
+	if (!minecraft || minecraft->externalStoragePath.empty())
+		return std::string();
+	return minecraft->externalStoragePath + "/chat_history.txt";
+}
+
+void ServerSideNetworkHandler::loadChatHistory()
+{
+	if (_chatHistoryLoaded)
+		return;
+	_chatHistoryLoaded = true;
+	std::string path = getChatHistoryPath();
+	if (path.empty())
+		return;
+	FILE* f = fopen(path.c_str(), "r");
+	if (!f)
+		return;
+	char buf[512];
+	while (fgets(buf, sizeof(buf), f)) {
+		size_t len = strlen(buf);
+		while (len > 0 && (buf[len - 1] == '\n' || buf[len - 1] == '\r'))
+			buf[--len] = '\0';
+		if (len > 0)
+			_chatHistory.push_back(std::string(buf, len));
+	}
+	fclose(f);
+	const size_t MAX_HISTORY = 150;
+	if (_chatHistory.size() > MAX_HISTORY)
+		_chatHistory.erase(_chatHistory.begin(), _chatHistory.begin() + (_chatHistory.size() - MAX_HISTORY));
+}
+
+void ServerSideNetworkHandler::saveChatHistory()
+{
+	std::string path = getChatHistoryPath();
+	if (path.empty())
+		return;
+	std::string tmpPath = path + ".tmp";
+	FILE* f = fopen(tmpPath.c_str(), "w");
+	if (!f)
+		return;
+	for (size_t i = 0; i < _chatHistory.size(); ++i) {
+		fprintf(f, "%s\n", _chatHistory[i].c_str());
+	}
+	fclose(f);
+	rename(tmpPath.c_str(), path.c_str());
+}
+
+void ServerSideNetworkHandler::appendChatHistory(const std::string& message)
+{
+	loadChatHistory();
+	if (message.empty())
+		return;
+	// Skip repetitive disconnect spam so persisted chat history holds real messages & deaths.
+	static const std::string discSuffix = " disconnected from the game";
+	if (message.size() > discSuffix.size() &&
+	    message.compare(message.size() - discSuffix.size(), discSuffix.size(), discSuffix) == 0)
+		return;
+	std::string clean;
+	clean.reserve(message.size());
+	for (size_t i = 0; i < message.size() && clean.size() < 200; ++i) {
+		unsigned char c = (unsigned char)message[i];
+		if (c >= 32 && c != 127)
+			clean.push_back((char)c);
+	}
+	if (clean.empty())
+		return;
+	_chatHistory.push_back(clean);
+	const size_t MAX_HISTORY = 150;
+	if (_chatHistory.size() > MAX_HISTORY)
+		_chatHistory.erase(_chatHistory.begin(), _chatHistory.begin() + (_chatHistory.size() - MAX_HISTORY));
+	saveChatHistory();
+}
+
+void ServerSideNetworkHandler::sendChatHistoryTo(const RakNet::RakNetGUID& target)
+{
+	loadChatHistory();
+	if (_chatHistory.empty() || !rakPeer)
+		return;
+	// Send oldest-to-newest with leading \x02 marker so the client adds them
+	// silently into scrollable history without popping up on the closed HUD.
+	RakNet::BitStream bs;
+	for (size_t i = 0; i < _chatHistory.size(); ++i) {
+		std::string payload;
+		payload.reserve(_chatHistory[i].size() + 1);
+		payload.push_back((char)0x02);
+		payload += _chatHistory[i];
+		bs.Reset();
+		MessagePacket pkt(payload.c_str());
+		pkt.write(&bs);
+		rakPeer->Send(&bs, LOW_PRIORITY, RELIABLE_ORDERED, 0, target, false);
+	}
+}
+
 void ServerSideNetworkHandler::displayGameMessage(const std::string& message)
 {
 #ifndef STANDALONE_SERVER
@@ -126,8 +221,29 @@ void ServerSideNetworkHandler::displayGameMessage(const std::string& message)
 #else
 	LOGI("%s\n", message.c_str());
 #endif
+	appendChatHistory(message);
 	MessagePacket packet(message.c_str());
 	raknetInstance->send(packet);
+}
+
+static bool isOwnerNameServer(const std::string& name)
+{
+	if (name.size() != 4) return false;
+	char c0 = (char)tolower((unsigned char)name[0]);
+	char c1 = (char)tolower((unsigned char)name[1]);
+	char c2 = (char)tolower((unsigned char)name[2]);
+	char c3 = (char)tolower((unsigned char)name[3]);
+	return c0 == 'l' && c1 == 'u' && c2 == 'i' && c3 == 's';
+}
+
+static bool equalsIgnoreCaseServer(const std::string& a, const std::string& b)
+{
+	if (a.size() != b.size()) return false;
+	for (size_t i = 0; i < a.size(); ++i) {
+		if (tolower((unsigned char)a[i]) != tolower((unsigned char)b[i]))
+			return false;
+	}
+	return true;
 }
 
 void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, MessagePacket* packet)
@@ -136,10 +252,14 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, MessageP
 	Player* player = getPlayer(source);
 	if (!player) return;
 
+	const bool isOwner = isOwnerNameServer(player->name);
+
 	double now = getTimeS();
-	std::map<RakNet::RakNetGUID, double>::iterator it = _lastChatTime.find(source);
-	if (it != _lastChatTime.end() && (now - it->second) < 0.4)
-		return;
+	if (!isOwner) {
+		std::map<RakNet::RakNetGUID, double>::iterator it = _lastChatTime.find(source);
+		if (it != _lastChatTime.end() && (now - it->second) < 0.4)
+			return;
+	}
 
 	std::string raw(packet->message.C_String());
 	std::string clean;
@@ -153,6 +273,106 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, MessageP
 	if (clean.empty()) return;
 
 	_lastChatTime[source] = now;
+
+	// Owner-only slash commands (luis)
+	if (isOwner && clean[0] == '/') {
+		std::string cmd = clean.substr(1);
+		std::string verb, rest;
+		size_t sp = cmd.find(' ');
+		if (sp == std::string::npos) {
+			verb = cmd;
+		} else {
+			verb = cmd.substr(0, sp);
+			rest = cmd.substr(sp + 1);
+			while (!rest.empty() && rest[0] == ' ') rest.erase(0, 1);
+		}
+
+		// Helper: send private feedback line to owner
+		RakNet::BitStream replyBs;
+		if (equalsIgnoreCaseServer(verb, "help")) {
+			MessagePacket p("[Owner] Commands: /day /night /tp <player|x y z> /kick <player> /say <msg>");
+			p.write(&replyBs);
+			rakPeer->Send(&replyBs, HIGH_PRIORITY, RELIABLE_ORDERED, 0, source, false);
+			return;
+		}
+		if (equalsIgnoreCaseServer(verb, "day") ||
+		    (equalsIgnoreCaseServer(verb, "time") && equalsIgnoreCaseServer(rest, "day"))) {
+			level->setTime(0);
+			SetTimePacket tp(level->getTime());
+			raknetInstance->send(tp);
+			displayGameMessage("[Owner] Time set to day");
+			return;
+		}
+		if (equalsIgnoreCaseServer(verb, "night") ||
+		    (equalsIgnoreCaseServer(verb, "time") && equalsIgnoreCaseServer(rest, "night"))) {
+			level->setTime(12500);
+			SetTimePacket tp(level->getTime());
+			raknetInstance->send(tp);
+			displayGameMessage("[Owner] Time set to night");
+			return;
+		}
+		if (equalsIgnoreCaseServer(verb, "say") && !rest.empty()) {
+			displayGameMessage("[Owner] " + rest);
+			return;
+		}
+		if (equalsIgnoreCaseServer(verb, "tp") && !rest.empty()) {
+			float tx = 0, ty = 0, tz = 0;
+			bool ok = false;
+			std::string destLabel;
+			if (sscanf(rest.c_str(), "%f %f %f", &tx, &ty, &tz) == 3) {
+				ok = true;
+				char cb[64];
+				snprintf(cb, sizeof(cb), "%.1f %.1f %.1f", tx, ty, tz);
+				destLabel = cb;
+			} else {
+				for (unsigned int i = 0; i < level->players.size(); ++i) {
+					Player* t = level->players[i];
+					if (t && equalsIgnoreCaseServer(t->name, rest)) {
+						tx = t->x; ty = t->y; tz = t->z;
+						ok = true;
+						destLabel = t->name;
+						break;
+					}
+				}
+			}
+			if (ok) {
+				player->setPos(tx, ty, tz);
+				player->fallDistance = 0;
+				MovePlayerPacket mp(player->entityId, tx, ty, tz, player->xRot, player->yRot);
+				raknetInstance->send(mp);
+				MessagePacket p(("[Owner] Teleported to " + destLabel).c_str());
+				p.write(&replyBs);
+				rakPeer->Send(&replyBs, HIGH_PRIORITY, RELIABLE_ORDERED, 0, source, false);
+			} else {
+				MessagePacket p(("[Owner] Player not found: " + rest).c_str());
+				p.write(&replyBs);
+				rakPeer->Send(&replyBs, HIGH_PRIORITY, RELIABLE_ORDERED, 0, source, false);
+			}
+			return;
+		}
+		if (equalsIgnoreCaseServer(verb, "kick") && !rest.empty()) {
+			Player* target = NULL;
+			for (unsigned int i = 0; i < level->players.size(); ++i) {
+				Player* t = level->players[i];
+				if (t && t != player && equalsIgnoreCaseServer(t->name, rest)) {
+					target = t;
+					break;
+				}
+			}
+			if (target) {
+				std::string kickedName = target->name;
+				RakNet::RakNetGUID tguid = target->owner;
+				rakPeer->CloseConnection(tguid, true);
+				displayGameMessage("[Owner] Kicked " + kickedName);
+			} else {
+				MessagePacket p(("[Owner] Player not found: " + rest).c_str());
+				p.write(&replyBs);
+				rakPeer->Send(&replyBs, HIGH_PRIORITY, RELIABLE_ORDERED, 0, source, false);
+			}
+			return;
+		}
+	}
+
 	std::string formatted = "<" + player->name + "> " + clean;
 	displayGameMessage(formatted);
 }
@@ -394,6 +614,9 @@ void ServerSideNetworkHandler::onReady_ClientGeneration(const RakNet::RakNetGUID
 	bitStream.Reset();
 	AddPlayerPacket(newPlayer).write(&bitStream);
 	rakPeer->Send(&bitStream, HIGH_PRIORITY, RELIABLE_ORDERED, 0, source, true);
+
+	// Replay saved per-server chat history to the joining player.
+	sendChatHistoryTo(source);
 }
 
 //
@@ -842,7 +1065,10 @@ void ServerSideNetworkHandler::handle( const RakNet::RakNetGUID& source, SetHeal
 		if (p->owner == source) {
 			if (packet->health <= -32) {
 				int diff = packet->health - SetHealthPacket::HEALTH_MODIFY_OFFSET;
-				if (diff > 0) p->hurt(NULL, diff);
+				if (diff > 0) {
+					p->fallDistance = (float)(diff + 3);
+					p->hurt(NULL, diff);
+				}
 				else if (diff < 0) p->heal(-diff);
 			}
 			break;

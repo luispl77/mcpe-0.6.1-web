@@ -19,6 +19,7 @@ static const int AREA_DPAD_E = 103;
 static const int AREA_DPAD_C = 104;
 static const int AREA_PAUSE = 105;
 static const int AREA_CHAT = 106;
+static const int AREA_PLAYERS = 107;
 
 static int cPressed = 0;
 static int cReleased = 0;
@@ -77,6 +78,7 @@ TouchscreenInput_TestFps::TouchscreenInput_TestFps( Minecraft* mc, Options* opti
 	aDown(0),
 	aPause(0),
 	aChat(0),
+	aPlayers(0),
 	_topButtonsArea(0, 0, 0, 0),
 	aJump(0),
 	aUpLeft(0),
@@ -176,6 +178,12 @@ void TouchscreenInput_TestFps::onConfigChanged(const Config& c) {
                                                         w - 4 - btnSize - gap,
                                                         4 + btnSize));
 	_topButtonsArea = RectangleArea(w - 4 - btnSize * 2 - gap, 4, w - 4, 4 + btnSize);
+	// Top-center tap zone over the compact player-count badge
+	float pHalf = Mth::Max(20.0f * Gui::GuiScale, btnSize * 0.8f);
+	_model.addArea(AREA_PLAYERS, aPlayers = new RectangleArea(w * 0.5f - pHalf,
+                                                              0,
+                                                              w * 0.5f + pHalf,
+                                                              4 + btnSize));
 #endif /* MC_TOUCH_PAUSE_BUTTON */
 
 	//rebuild();
@@ -322,6 +330,12 @@ void TouchscreenInput_TestFps::tick( Player* player )
 			if (Multitouch::isReleased(p)) {
                 _minecraft->soundEngine->playUI("random.click", 1, 1);
 				_minecraft->setScreen(new ChatScreen());
+            }
+		}
+		else if (areaId == AREA_PLAYERS) {
+			if (Multitouch::isReleased(p)) {
+                _minecraft->soundEngine->playUI("random.click", 1, 1);
+				_minecraft->gui.togglePlayerList();
             }
 		}
 #endif /*MC_TOUCH_PAUSE_BUTTON*/

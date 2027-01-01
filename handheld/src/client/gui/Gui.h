@@ -58,6 +58,20 @@ public:
 	void renderProgressIndicator( const bool isTouchInterface, const int screenWidth, const int screenHeight, float a );
 
     void addMessage(const std::string& string);
+	void addHistoryMessage(const std::string& string);
+	void clearMessages();
+	void scrollChat(int delta);
+	void resetChatScroll();
+	int  getChatScroll() const { return _chatScroll; }
+	int  getChatMessageCount() const { return (int)guiMessages.size(); }
+
+	bool isPlayerListVisible() const;
+	void togglePlayerList();
+	void closePlayerList();
+	void getPlayerBadgeRect(int& x0, int& y0, int& x1, int& y1) const;
+	bool hitPlayerBadge(int screenPxX, int screenPxY) const;
+	void renderPlayerCountAndList(const int screenWidth, const int screenHeight, Font* font);
+
 	void postError(int errCode);
 
     void onGraphicsReset();
@@ -117,6 +131,9 @@ private:
 	static const float DropTicks;
 	float  _currentDropTicks;
 	int    _currentDropSlot;
+
+	int    _chatScroll;
+	bool   _playerListToggled;
 };
 
 #endif /*NET_MINECRAFT_CLIENT_GUI__Gui_H__*/

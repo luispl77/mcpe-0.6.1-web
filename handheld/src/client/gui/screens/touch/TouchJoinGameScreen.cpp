@@ -40,47 +40,38 @@ void AvailableGamesList::renderItem( int i, int x, int y, int h, Tesselator& t )
 	 * then, so no row was ever selected for longer than a frame. Rows are
 	 * picked and then acted on now, and a row that does not say it is picked
 	 * leaves you guessing which one Delete is about to take. */
-	if ((startSelected == i && Multitouch::getFirstActivePointerIdEx() >= 0) ||
-	    selectedItem == i) {
-		fill((int)x0, y, (int)x1, y+h, 0x809E684F);
+	const PingedCompatibleServer& s = copiedServerList[i];
+	bool isRowSelected = (startSelected == i && Multitouch::getFirstActivePointerIdEx() >= 0) ||
+	                     selectedItem == i;
+
+	if (s.isSpecial) {
+		// Subtle warm tint + slim gold accent for official game worlds
+		unsigned int rowBg = isRowSelected ? 0x809E684F : 0x16d4a840;
+		fill((int)x0 + 4, y + 1, (int)x1 - 4, y + h - 1, rowBg);
+		fill((int)x0 + 4, y + 3, (int)x0 + 6, y + h - 3, 0x98d8b25c);
+	} else if (isRowSelected) {
+		fill((int)x0, y, (int)x1, y + h, 0x809E684F);
 	}
 
-	//static int colors[2] = {0xffffb0, 0xcccc90};
-	const PingedCompatibleServer& s = copiedServerList[i];
-	unsigned int color  = s.isSpecial? 0x6090a0 : 0xffffb0;
-	unsigned int color2 = 0xffffa0;//colors[i&1];
+	unsigned int color  = s.isSpecial ? 0xfff8ecc2 : 0xffffb0;
+	unsigned int color2 = 0xffffa0;
 
 	int xx1 = (int)x0 + 24;
 	int xx2 = xx1;
 
-	if (s.isSpecial) {
-		xx1 += 50;
-
-		glEnable2(GL_TEXTURE_2D);
-        glColor4f2(1,1,1,1);
-        glEnable2(GL_BLEND);
-		minecraft->textures->loadAndBindTexture("gui/badge/minecon140.png");
-		blit(xx2, y + 6, 0, 0, 37, 8, 140, 240);
-	}
-
 #if defined(MC_WASM)
-	/* The second line is the host's LAN address, and on the web there isn't
-	 * one: entries come from the lobby, and their address is a number derived
-	 * from the player's id purely so the list has something to key on. Printing
-	 * it would be printing a fake IP.
-	 *
-	 * What goes there instead is what the row cannot say otherwise -- whether
-	 * this is somebody's tab or a world that will still be here tomorrow, and
-	 * whether it will ask for a password. Half the board is each now, and rows
-	 * that all looked alike were rows nobody could choose between. */
 	if (s.isDedicated) {
 		drawString(minecraft->font, s.name.C_String(), xx1, y + 4 + 2, color);
+		if (s.isSpecial) {
+			int nw = minecraft->font->width(s.name.C_String());
+			drawString(minecraft->font, "Official", xx1 + nw + 7, y + 4 + 2, 0xffc8a856);
+		}
 		std::string detail;
 		if (s.mode == "survival")      detail = "Survival";
 		else if (s.mode == "creative") detail = "Creative";
 		else                           detail = "Server";
 		if (s.isLocked) detail += " - Password";
-		drawString(minecraft->font, detail, xx2, y + 18, 0xffcccc90);
+		drawString(minecraft->font, detail, xx2, y + 18, s.isSpecial ? 0xffc8b47c : 0xffcccc90);
 
 		char pbuf[32];
 		snprintf(pbuf, sizeof(pbuf), "%d online", s.playerCount);
@@ -91,11 +82,13 @@ void AvailableGamesList::renderItem( int i, int x, int y, int h, Tesselator& t )
 
 		std::string otext;
 		unsigned int ocolor = 0xffaaaaaa;
+		bool ownerIsLuis = (s.owner == "luis" || s.owner == "Luis" || s.owner == "LUIS");
 		if (s.isMine) {
-			otext = "Yours";
+			otext = (ownerIsLuis || s.owner.empty()) ? "Yours" : ("Admin (" + s.owner + ")");
 			ocolor = 0xffffdd44;
 		} else if (!s.owner.empty()) {
-			otext = "by " + s.owner;
+			otext = ownerIsLuis ? ("by " + s.owner + " [Owner]") : ("by " + s.owner);
+			if (ownerIsLuis) ocolor = 0xffe8c870;
 		}
 		if (!otext.empty()) {
 			int ow = minecraft->font->width(otext);

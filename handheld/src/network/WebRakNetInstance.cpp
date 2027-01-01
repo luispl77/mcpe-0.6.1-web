@@ -754,7 +754,7 @@ void WebRakNetInstance::refresh()
 		server.name = label.c_str();
 		server.address = addressFromRoute(routeNumber);
 		server.pingTime = 0;
-		server.isSpecial = false;
+		server.isSpecial = (flags & 8) != 0;
 		server.isDedicated = (flags & 1) != 0;
 		server.isLocked    = (flags & 2) != 0;
 		server.isMine      = (flags & 4) != 0;

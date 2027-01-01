@@ -32,6 +32,7 @@ struct ChatWrappedLine
 {
 	bool isFirst;
 	bool mentionsSelf;
+	bool isOwner;
 	std::string user;
 	unsigned int userColor;
 	std::string body;

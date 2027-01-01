@@ -64,10 +64,15 @@ public:
 	void allowIncomingConnections(bool doAllow);
 
 	Player* popPendingPlayer(const RakNet::RakNetGUID& source);
+	void displayGameMessage(const std::string& message);
 private:
 
 	void redistributePacket(Packet* packet, const RakNet::RakNetGUID& fromPlayer);
-	void displayGameMessage(const std::string& message);
+	std::string getChatHistoryPath() const;
+	void loadChatHistory();
+	void saveChatHistory();
+	void appendChatHistory(const std::string& message);
+	void sendChatHistoryTo(const RakNet::RakNetGUID& target);
 
 	Player* getPlayer(const RakNet::RakNetGUID& source);
 private:
@@ -79,6 +84,8 @@ private:
 
 	std::vector<Player*> _pendingPlayers;
 	std::map<RakNet::RakNetGUID, double> _lastChatTime;
+	std::vector<std::string> _chatHistory;
+	bool _chatHistoryLoaded;
 	bool _allowIncoming;
 };
 

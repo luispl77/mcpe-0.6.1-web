@@ -22,6 +22,7 @@ public:
 	void aiStep();
 	void tick();
 	void take(Entity* e, int orgCount);
+	virtual void die(Entity* source);
 
 	void hurtArmor(int dmg);
 

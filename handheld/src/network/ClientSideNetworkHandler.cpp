@@ -221,7 +221,12 @@ void ClientSideNetworkHandler::handle(const RakNet::RakNetGUID& source, MessageP
 {
 	LOGI("MessagePacket\n");
 #ifndef STANDALONE_SERVER
-	minecraft->gui.addMessage(packet->message.C_String());
+	std::string msg(packet->message.C_String());
+	if (!msg.empty() && (unsigned char)msg[0] == 0x02) {
+		minecraft->gui.addHistoryMessage(msg.substr(1));
+	} else {
+		minecraft->gui.addMessage(msg);
+	}
 #endif
 }
 

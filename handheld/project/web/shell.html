@@ -2045,15 +2045,15 @@
          * Sort your own worlds first, then Global worlds, then active/other worlds. */
         var isMineFn = (window.mcpeServers && window.mcpeServers.isMine) ? window.mcpeServers.isMine : null;
         var sorted = others.slice().sort(function (a, b) {
+          var ag = (a.dedicated && a.id && a.id.indexOf('global-') === 0) ? 1 : 0;
+          var bg = (b.dedicated && b.id && b.id.indexOf('global-') === 0) ? 1 : 0;
+          if (ag !== bg) return bg - ag;
           var am = (a.dedicated && isMineFn && isMineFn(a.id, a.owner)) ? 1 : 0;
           var bm = (b.dedicated && isMineFn && isMineFn(b.id, b.owner)) ? 1 : 0;
           if (am !== bm) return bm - am;
           var ad = a.dedicated ? 1 : 0;
           var bd = b.dedicated ? 1 : 0;
           if (ad !== bd) return bd - ad;
-          var ag = (a.id && a.id.indexOf('global-') === 0) ? 1 : 0;
-          var bg = (b.id && b.id.indexOf('global-') === 0) ? 1 : 0;
-          if (ag !== bg) return bg - ag;
           var ac = typeof a.playerCount === 'number' ? a.playerCount : 0;
           var bc = typeof b.playerCount === 'number' ? b.playerCount : 0;
           if (ac !== bc) return bc - ac;
@@ -2061,7 +2061,8 @@
         });
         return sorted.map(function (p) {
           var mine = !!(p.dedicated && isMineFn && isMineFn(p.id, p.owner));
-          var flags = (p.dedicated ? 1 : 0) | (p.locked ? 2 : 0) | (mine ? 4 : 0);
+          var official = !!(p.dedicated && p.id && p.id.indexOf('global-') === 0);
+          var flags = (p.dedicated ? 1 : 0) | (p.locked ? 2 : 0) | (mine ? 4 : 0) | (official ? 8 : 0);
           var count = typeof p.playerCount === 'number' ? p.playerCount : (Array.isArray(p.players) ? p.players.length : 0);
           var maxP  = typeof p.maxPlayers === 'number' ? p.maxPlayers : 16;
           var mode  = p.mode || '';
@@ -2101,6 +2102,13 @@
     ['keydown', 'keyup', 'keypress'].forEach(function (name) {
       document.addEventListener(name, function (e) {
         if (isBrowserShortcut(e)) e.stopImmediatePropagation();
+        // Keep Tab inside the game (for the in-world player list & @mention autocomplete)
+        // unless focus is in a real DOM input/dialog outside the canvas.
+        if (e.key === 'Tab') {
+          var ae = document.activeElement;
+          var inDomField = ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA') && ae.id !== 'mcpe-ime-input';
+          if (!inDomField) e.preventDefault();
+        }
       }, true);
     });
   })();
@@ -2227,15 +2235,76 @@
      * before today is owned the old way and none of them should stop working.
      * ----------------------------------------------------------------- */
     var ACCOUNT_KEY = 'mcpe.account';
+    var SETTINGS_PREFIX = 'mcpe.options.v1.';
 
     var me = '', tok = '';
     var mine = [];            // ids of worlds this account owns
     var minedAt = 0;
     var authStatus = NOTINITED, authError = '';
+    var lastSyncedSettings = '';
+    var settingsSyncTimer = null;
+    var reloadingSettings = false;
+
+    function settingsKey(user) {
+      return SETTINGS_PREFIX + (user ? String(user).toLowerCase() : '_default');
+    }
+
+    function triggerOptionsReload() {
+      if (!window.mcpeReady || !window.Module || !Module._mcpe_reload_options) return;
+      reloadingSettings = true;
+      try { Module._mcpe_reload_options(); } catch (e) {}
+      reloadingSettings = false;
+    }
+
+    function applyServerSettings(user, text) {
+      if (!text || typeof text !== 'string') return;
+      lastSyncedSettings = text;
+      try {
+        localStorage.setItem(settingsKey(user), text);
+      } catch (e) {}
+      triggerOptionsReload();
+    }
+
+    function pushSettingsNow(text) {
+      if (!url || !tok || !text || text === lastSyncedSettings) return;
+      lastSyncedSettings = text;
+      fetch(url + '/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: tok, settings: text })
+      }).catch(function () {});
+    }
+
+    window.mcpeSettings = {
+      load: function () {
+        try {
+          if (me) {
+            return localStorage.getItem(settingsKey(me)) || '';
+          }
+          return localStorage.getItem(settingsKey('')) || '';
+        } catch (e) { return ''; }
+      },
+      save: function (text) {
+        if (reloadingSettings || typeof text !== 'string' || !text) return;
+        try {
+          if (me) localStorage.setItem(settingsKey(me), text);
+          else localStorage.setItem(settingsKey(''), text);
+        } catch (e) {}
+        if (url && tok && text !== lastSyncedSettings) {
+          if (settingsSyncTimer) clearTimeout(settingsSyncTimer);
+          settingsSyncTimer = setTimeout(function () {
+            settingsSyncTimer = null;
+            pushSettingsNow(text);
+          }, 500);
+        }
+      }
+    };
 
     function forget() {
-      me = ''; tok = ''; mine = []; minedAt = 0;
+      me = ''; tok = ''; mine = []; minedAt = 0; lastSyncedSettings = '';
+      if (settingsSyncTimer) { clearTimeout(settingsSyncTimer); settingsSyncTimer = null; }
       try { localStorage.removeItem(ACCOUNT_KEY); } catch (e) {}
+      triggerOptionsReload();
     }
 
     function keep() {
@@ -2260,6 +2329,12 @@
         if (!body) return;
         me = body.user || me;
         mine = body.servers || [];
+        if (typeof body.settings === 'string' && body.settings.length > 0) {
+          applyServerSettings(me, body.settings);
+        } else {
+          var local = window.mcpeSettings.load();
+          if (local) pushSettingsNow(local);
+        }
       }).catch(function () { /* offline: keep what we last knew */ });
     }
 
@@ -2336,6 +2411,7 @@
         .then(function (d) {
           if (!d) return;
           socialSummary.onlineCount = Number(d.onlineCount) || 0;
+          socialSummary.onlineNames = Array.isArray(d.onlineNames) ? d.onlineNames : null;
           socialSummary.totalAccounts = Number(d.totalAccounts) || 0;
           socialSummary.latestChatId = Math.max(socialSummary.latestChatId, Number(d.latestChatId) || 0);
         })
@@ -2351,6 +2427,7 @@
           if (Array.isArray(d.messages)) chatMessages = d.messages;
           socialSummary.latestChatId = Math.max(socialSummary.latestChatId, Number(d.latestId) || 0);
           socialSummary.onlineCount = Number(d.onlineCount) || 0;
+          socialSummary.onlineNames = Array.isArray(d.onlineNames) ? d.onlineNames : socialSummary.onlineNames;
           var set = {};
           if (Array.isArray(d.onlineNames)) {
             for (var i = 0; i < d.onlineNames.length; i++) set[String(d.onlineNames[i]).toLowerCase()] = true;
@@ -2369,7 +2446,18 @@
       stopSummary: function () {
         if (summaryPoll) { clearInterval(summaryPoll); summaryPoll = null; }
       },
-      onlineCount: function () { return socialSummary.onlineCount | 0; },
+      onlineCount: function () {
+        // Count OTHER players online so Friends never counts yourself.
+        if (Array.isArray(socialSummary.onlineNames)) {
+          var selfLow = me ? String(me).toLowerCase() : '';
+          var others = 0;
+          for (var i = 0; i < socialSummary.onlineNames.length; i++) {
+            if (String(socialSummary.onlineNames[i]).toLowerCase() !== selfLow) others++;
+          }
+          return others;
+        }
+        return socialSummary.onlineCount | 0;
+      },
       totalAccounts: function () { return socialSummary.totalAccounts | 0; },
       unreadChatCount: function () {
         var diff = (socialSummary.latestChatId | 0) - (seenChatId | 0);
@@ -2463,6 +2551,13 @@
           tok = out.body.token;
           mine = [];
           keep();
+          if (typeof out.body.settings === 'string' && out.body.settings.length > 0) {
+            applyServerSettings(me, out.body.settings);
+          } else {
+            var local = window.mcpeSettings.load();
+            if (local) pushSettingsNow(local);
+            triggerOptionsReload();
+          }
           refreshMine();
           if (window.mcpeLobby && window.mcpeLobby.refreshNow) window.mcpeLobby.refreshNow();
           authStatus = OK;

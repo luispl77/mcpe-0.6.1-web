@@ -373,6 +373,9 @@ void Minecraft::leaveGame(bool renameLevel /*=false*/)
         return;
 	_disconnectPending = false;
 	_reconnecting = false;
+#ifndef STANDALONE_SERVER
+	gui.clearMessages();
+#endif
     
 	isGeneratingLevel = false;
 	bool saveLevel = level && (!level->isClientSide || renameLevel);
@@ -891,6 +894,11 @@ void Minecraft::tickInput() {
 #if defined(RPI) || defined(MC_SDL2) // If clicked when not having focus, get focus @keyboard
 		if (!mouseGrabbed) {
 			if (!screen && e.data == MouseAction::DATA_DOWN) {
+				if (gui.hitPlayerBadge(Mouse::getX(), Mouse::getY())) {
+					gui.togglePlayerList();
+					continue;
+				}
+				gui.closePlayerList();
 				grabMouse();
 			}
 		}

@@ -174,7 +174,10 @@ void StartMenuScreen::init()
 		minecraft->platform()->startSocialSummary();
 		if (minecraft->platform()->hasAccounts()) {
 			std::string acc = minecraft->platform()->accountName();
-			if (!acc.empty()) signedInAs = "Signed in as " + acc;
+			if (!acc.empty()) {
+				bool isOwner = (acc == "luis" || acc == "Luis" || acc == "LUIS");
+				signedInAs = isOwner ? ("Signed in as " + acc + " [Owner]") : ("Signed in as " + acc);
+			}
 		}
 	}
 	bJoin.active = bHost.active = bOptions.active = false;
@@ -431,8 +434,10 @@ void StartMenuScreen::render( int xm, int ym, float a )
 		t.draw();
 
 		drawString(font, version, versionPosX, (int)(y+h)+2, /*50,*/ 0xffcccccc);//0x666666);
-		if (!signedInAs.empty())
-			drawString(font, signedInAs, 4, height - 10, 0xffcccccc);
+		if (!signedInAs.empty()) {
+			bool isOwner = (signedInAs.find("[Owner]") != std::string::npos);
+			drawString(font, signedInAs, 4, height - 10, isOwner ? 0xffffd24d : 0xffcccccc);
+		}
 		drawString(font, copyright, copyrightPosX, height - 10, 0xffffff);
 		//patch->draw(t, 0, 20);
 	}

@@ -30,7 +30,12 @@ ChatScreen::ChatScreen()
 	bClose(ID_CHAT_CLOSE, "X"),
 	_openedAt(0.0),
 	_mentionStripY(0),
-	_mentionStripH(0)
+	_mentionStripH(0),
+	_chatDragActive(false),
+	_chatDragged(false),
+	_chatDragStartY(0),
+	_chatDragLastY(0),
+	_chatDragAccum(0)
 {
 	tInput.placeholder = "Type a message...";
 	tInput.maxLength = 100;
@@ -43,6 +48,10 @@ ChatScreen::~ChatScreen()
 void ChatScreen::init()
 {
 	_openedAt = getTimeS();
+	if (minecraft) {
+		minecraft->gui.resetChatScroll();
+		minecraft->gui.closePlayerList();
+	}
 	buttons.push_back(&bMention);
 	buttons.push_back(&bSend);
 	buttons.push_back(&bClose);
@@ -192,6 +201,7 @@ bool ChatScreen::applyMentionChip(int index)
 
 void ChatScreen::closeChat()
 {
+	if (minecraft) minecraft->gui.resetChatScroll();
 	tInput.loseFocus(minecraft);
 	minecraft->setScreen(NULL);
 }
@@ -261,16 +271,54 @@ void ChatScreen::mouseClicked(int x, int y, int buttonNum)
 	}
 	const int stripH = (minecraft && minecraft->useTouchscreen()) ? 30 : 26;
 	if (buttonNum == MouseAction::ACTION_LEFT && y < height - stripH) {
-		closeChat();
+		if (minecraft && minecraft->gui.hitPlayerBadge((int)(x * Gui::GuiScale), (int)(y * Gui::GuiScale))) {
+			minecraft->gui.togglePlayerList();
+			return;
+		}
+		_chatDragActive = true;
+		_chatDragged = false;
+		_chatDragStartY = y;
+		_chatDragLastY = y;
+		_chatDragAccum = 0;
 		return;
 	}
 	Screen::mouseClicked(x, y, buttonNum);
+}
+
+void ChatScreen::mouseReleased(int x, int y, int buttonNum)
+{
+	if (buttonNum == MouseAction::ACTION_LEFT && _chatDragActive) {
+		bool wasDrag = _chatDragged;
+		_chatDragActive = false;
+		_chatDragged = false;
+		const int stripH = (minecraft && minecraft->useTouchscreen()) ? 30 : 26;
+		if (!wasDrag && y < height - stripH) {
+			closeChat();
+		}
+		return;
+	}
+	Screen::mouseReleased(x, y, buttonNum);
+}
+
+void ChatScreen::mouseWheel(int x, int y, int dy)
+{
+	if (minecraft && dy != 0) {
+		minecraft->gui.scrollChat(dy > 0 ? 3 : -3);
+	}
 }
 
 void ChatScreen::keyPressed(int eventKey)
 {
 	if (eventKey == Keyboard::KEY_RETURN) {
 		submitMessage();
+		return;
+	}
+	if (eventKey == Keyboard::KEY_ARROW_UP) {
+		if (minecraft) minecraft->gui.scrollChat(2);
+		return;
+	}
+	if (eventKey == Keyboard::KEY_ARROW_DOWN) {
+		if (minecraft) minecraft->gui.scrollChat(-2);
 		return;
 	}
 	if (eventKey == KEY_TAB_CODE) {
@@ -302,6 +350,21 @@ bool ChatScreen::handleBackEvent(bool isDown)
 
 void ChatScreen::render(int xm, int ym, float a)
 {
+	if (_chatDragActive && Mouse::isButtonDown(MouseAction::ACTION_LEFT)) {
+		int dy = ym - _chatDragLastY;
+		_chatDragLastY = ym;
+		if (Mth::abs(ym - _chatDragStartY) >= 5) {
+			_chatDragged = true;
+		}
+		if (_chatDragged && dy != 0 && minecraft) {
+			_chatDragAccum += dy;
+			int lines = _chatDragAccum / 9;
+			if (lines != 0) {
+				_chatDragAccum -= lines * 9;
+				minecraft->gui.scrollChat(lines);
+			}
+		}
+	}
 	// Subtle dark strip behind the input bar so the live world stays visible above.
 	const int stripH = (minecraft && minecraft->useTouchscreen()) ? 30 : 26;
 	fill(0, height - stripH, width, height, 0x90000000);

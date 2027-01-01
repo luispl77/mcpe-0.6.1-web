@@ -53,7 +53,7 @@ const MAX_SERVERS  = Number(process.env.MCPE_MAX_SERVERS || 8);
 const MAX_AWAKE    = Number(process.env.MCPE_MAX_AWAKE || 24);
 const PORT_FIRST   = Number(process.env.MCPE_PORT_FIRST || 19150);
 const PORT_LAST    = Number(process.env.MCPE_PORT_LAST  || 19199);
-const MAX_BODY     = 1024;
+const MAX_BODY     = 4096;
 
 /* A world with nobody in it is a world that should not still be costing a
  * process and a disk. The lobby knows who is connected; this only knows how
@@ -150,7 +150,10 @@ function loadAccounts() {
 		? blob.secret : crypto.randomBytes(32).toString('hex');
 	for (const a of (Array.isArray(blob.accounts) ? blob.accounts : []))
 		if (typeof a.user === 'string' && typeof a.salt === 'string' && typeof a.hash === 'string')
-			accounts.set(a.user, { user: a.user, salt: a.salt, hash: a.hash, madeAt: Number(a.madeAt) || 0 });
+			accounts.set(a.user, {
+				user: a.user, salt: a.salt, hash: a.hash, madeAt: Number(a.madeAt) || 0,
+				settings: typeof a.settings === 'string' ? a.settings.slice(0, 1500) : ''
+			});
 	if (accounts.size) console.log('loaded %d account(s)', accounts.size);
 }
 
@@ -214,6 +217,8 @@ function onlineSummary() {
  * nowhere, and something other players read everywhere. Lowercased so that
  * `Luis` and `luis` cannot be two people -- a list where two rows look the same
  * is a list where somebody joins the wrong one. */
+const isOwnerAccount = (user) => typeof user === 'string' && user.toLowerCase() === 'luis';
+
 function cleanUser(value) {
 	if (typeof value !== 'string') return '';
 	const user = value.trim().toLowerCase();
@@ -638,6 +643,9 @@ const server = http.createServer((req, res) => {
 		}
 		list.sort((a, b) => {
 			if (a.online !== b.online) return a.online ? -1 : 1;
+			const ao = isOwnerAccount(a.name) ? 1 : 0;
+			const bo = isOwnerAccount(b.name) ? 1 : 0;
+			if (ao !== bo) return bo - ao;
 			return a.name.toLowerCase().localeCompare(b.name.toLowerCase());
 		});
 		return send(res, 200, { players: list, onlineCount: onlineCount, totalCount: list.length, latestChatId: nextChatId });
@@ -648,6 +656,7 @@ const server = http.createServer((req, res) => {
 		const last = chatMessages.length ? chatMessages[chatMessages.length - 1] : null;
 		return send(res, 200, {
 			onlineCount: sum.onlineCount,
+			onlineNames: sum.onlineNames,
 			totalAccounts: accounts.size,
 			latestChatId: nextChatId,
 			latestChatUser: last ? last.user : '',
@@ -682,13 +691,15 @@ const server = http.createServer((req, res) => {
 			const text = cleanChatText(body.text);
 			if (!text) return send(res, 400, { error: 'Message is empty' });
 			const now = Date.now();
-			const recent = (chatRates.get(account.user) || []).filter((t) => now - t < 60000);
-			if (recent.length && (now - recent[recent.length - 1]) < CHAT_MIN_GAP_MS)
-				return send(res, 429, { error: 'Slow down a bit' });
-			if (recent.length >= CHAT_PER_MIN)
-				return send(res, 429, { error: 'Too many messages, wait a moment' });
-			recent.push(now);
-			chatRates.set(account.user, recent);
+			if (!isOwnerAccount(account.user)) {
+				const recent = (chatRates.get(account.user) || []).filter((t) => now - t < 60000);
+				if (recent.length && (now - recent[recent.length - 1]) < CHAT_MIN_GAP_MS)
+					return send(res, 429, { error: 'Slow down a bit' });
+				if (recent.length >= CHAT_PER_MIN)
+					return send(res, 429, { error: 'Too many messages, wait a moment' });
+				recent.push(now);
+				chatRates.set(account.user, recent);
+			}
 			const msg = { id: ++nextChatId, user: account.user, text: text, ts: now };
 			chatMessages.push(msg);
 			if (chatMessages.length > MAX_CHAT) chatMessages.splice(0, chatMessages.length - MAX_CHAT);
@@ -755,7 +766,7 @@ const server = http.createServer((req, res) => {
 				if (!hash || hash.length !== account.hash.length ||
 				    !crypto.timingSafeEqual(Buffer.from(hash, 'hex'), Buffer.from(account.hash, 'hex')))
 					return send(res, 403, { error: 'wrong name or password' });
-				return send(res, 200, { ok: true, user: account.user, token: tokenFor(account) });
+				return send(res, 200, { ok: true, user: account.user, token: tokenFor(account), settings: account.settings || '' });
 			});
 		});
 	}
@@ -772,10 +783,34 @@ const server = http.createServer((req, res) => {
 			const account = accountFor(body.token);
 			if (!account) return send(res, 403, { error: 'not signed in' });
 
+			const admin = isOwnerAccount(account.user);
 			const mine = [];
 			for (const s of running.values())
-				if (s.ownerAccount === account.user) mine.push(s.id);
-			return send(res, 200, { ok: true, user: account.user, servers: mine, max: WORLDS_PER_ACCOUNT });
+				if (s.ownerAccount === account.user || (admin && !s.id.startsWith('global-'))) mine.push(s.id);
+			return send(res, 200, { ok: true, user: account.user, admin: admin, servers: mine, max: WORLDS_PER_ACCOUNT, settings: account.settings || '' });
+		});
+	}
+
+	if (route === '/settings' && req.method === 'POST') {
+		return readBody(req, (body) => {
+			if (body === undefined) return send(res, 413, { error: 'body too large' });
+			if (!body) return send(res, 400, { error: 'bad json' });
+			const account = accountFor(body.token);
+			if (!account) return send(res, 403, { error: 'not signed in' });
+			if (typeof body.settings !== 'string') return send(res, 400, { error: 'missing settings' });
+			// Keep only printable ASCII key:value lines, capped at 1500 bytes.
+			const clean = body.settings
+				.replace(/\r/g, '')
+				.split('\n')
+				.map((l) => l.replace(/[^\x20-\x7e]/g, '').trim())
+				.filter((l) => /^[a-zA-Z0-9_.-]+:[^\n]*$/.test(l))
+				.join('\n')
+				.slice(0, 1500);
+			account.settings = clean;
+			try { saveAccounts(); } catch (e) {
+				return send(res, 500, { error: 'could not save settings' });
+			}
+			return send(res, 200, { ok: true });
 		});
 	}
 
@@ -803,9 +838,10 @@ const server = http.createServer((req, res) => {
 			 * pass, and every old world still answers to its old key. */
 			const isOperator = !!(OPERATOR_KEY && String(body.key || '') === OPERATOR_KEY);
 			const account = accountFor(body.token);
+			const isAdmin = !!(account && isOwnerAccount(account.user));
 			if (!account && !isOperator)
 				return send(res, 401, { error: 'sign in to create a server' });
-			if (account && worldsOf(account.user) >= WORLDS_PER_ACCOUNT)
+			if (account && !isAdmin && worldsOf(account.user) >= WORLDS_PER_ACCOUNT)
 				return send(res, 429, {
 					error: 'you already have ' + WORLDS_PER_ACCOUNT + ' servers up'
 				});
@@ -889,6 +925,8 @@ const server = http.createServer((req, res) => {
 	 * delete button anybody could reach is a way to lose somebody's evening. */
 	function mayManage(entry, body) {
 		if (OPERATOR_KEY && String(body.key || '') === OPERATOR_KEY) return true;
+		const reqAccount = accountFor(body.token);
+		if (reqAccount && isOwnerAccount(reqAccount.user) && !entry.id.startsWith('global-')) return true;
 
 		/* A world is owned one way or the other and never both, so this is a
 		 * branch rather than two chances: an account-owned world has no owner

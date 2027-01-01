@@ -73,21 +73,34 @@ void PlayersList::selectItem(int item, bool doubleClick) {
 void PlayersList::renderItem(int i, int x, int y, int h, Tesselator& t) {
 	(void)x;
 	(void)t;
-	if ((startSelected == i && Multitouch::getFirstActivePointerIdEx() >= 0) ||
-	    selectedItem == i) {
+	const PlayerDirectoryEntry& p = entries[i];
+	const bool isOwner = ChatMentions::isOwnerName(p.name);
+	const bool isSel = (startSelected == i && Multitouch::getFirstActivePointerIdEx() >= 0) ||
+	                   selectedItem == i;
+
+	if (isOwner) {
+		unsigned int rowBg = isSel ? 0x809E684F : 0x16d4a840;
+		fill((int)x0 + 4, y + 1, (int)x1 - 4, y + h - 1, rowBg);
+		fill((int)x0 + 4, y + 3, (int)x0 + 6, y + h - 3, 0x98d8b25c);
+	} else if (isSel) {
 		fill((int)x0, y, (int)x1, y + h, 0x809E684F);
 	}
 
-	const PlayerDirectoryEntry& p = entries[i];
 	const bool isSelf = !selfName.empty() && p.name == selfName;
 	const int xx = (int)x0 + 24;
 
-	unsigned int nameColor = p.online ? (isSelf ? 0xff80ff80 : 0xffffb0) : 0xffa0a0a0;
-	unsigned int subColor  = p.online ? 0xffcccc90 : 0xff707070;
+	unsigned int nameColor = isOwner ? 0xfff8ecc2 : (p.online ? (isSelf ? 0xff80ff80 : 0xffffb0) : 0xffa0a0a0);
+	unsigned int subColor  = isOwner ? (p.online ? 0xffc8b47c : 0xff988860) : (p.online ? 0xffcccc90 : 0xff707070);
 
 	std::string title = isSelf ? (p.name + " (you)") : p.name;
+	int nameY = p.online ? (y + 6) : (y + 12);
+	drawString(minecraft->font, title, xx, nameY, nameColor);
+	if (isOwner) {
+		int bx = xx + minecraft->font->width(title) + 7;
+		drawString(minecraft->font, "Owner", bx, nameY, 0xffc8a856);
+	}
+
 	if (p.online) {
-		drawString(minecraft->font, title, xx, y + 6, nameColor);
 		std::string subtitle = "Playing in " + (p.serverName.empty() ? std::string("a world") : p.serverName);
 		std::string modeLabel = capitalizeMode(p.serverMode);
 		if (!modeLabel.empty()) subtitle += " (" + modeLabel + ")";
@@ -97,7 +110,6 @@ void PlayersList::renderItem(int i, int x, int y, int h, Tesselator& t) {
 		int bw = minecraft->font->width(badge);
 		drawString(minecraft->font, badge, (int)x1 - 24 - bw, y + 6, 0xff55ff55);
 	} else {
-		drawString(minecraft->font, title, xx, y + 12, nameColor);
 		std::string badge = "Offline";
 		int bw = minecraft->font->width(badge);
 		drawString(minecraft->font, badge, (int)x1 - 24 - bw, y + 12, 0xff707070);
@@ -491,12 +503,14 @@ void PlayersScreen::rebuildChatLines()
 		const LobbyChatMessage& m = _chatMessages[i];
 		std::string age = formatRelativeAge(m.tsSec);
 		int ageW = age.empty() ? 0 : (f->width(age) + 6);
+		bool isOwner = ChatMentions::isOwnerName(m.user);
 		std::string prefix = m.user + ": ";
-		int prefixW = f->width(prefix);
+		int ownerTagW = isOwner ? f->width("[Owner] ") : 0;
+		int prefixW = ownerTagW + f->width(prefix);
 
 		bool isSelf = (!_accountName.empty() && ChatMentions::equalsIgnoreCase(m.user, _accountName));
 		bool mentionsSelf = (!_accountName.empty() && ChatMentions::containsMentionOf(m.text, _accountName));
-		unsigned int uColor = isSelf ? 0xff80ff80 : (m.online ? 0xffffd860 : 0xffcccccc);
+		unsigned int uColor = isOwner ? 0xfffff2a6 : (isSelf ? 0xff80ff80 : (m.online ? 0xffffd860 : 0xffcccccc));
 
 		std::string rest = m.text;
 		bool first = true;
@@ -527,6 +541,7 @@ void PlayersScreen::rebuildChatLines()
 			ChatWrappedLine wl;
 			wl.isFirst = first;
 			wl.mentionsSelf = mentionsSelf;
+			wl.isOwner = isOwner;
 			wl.user = first ? prefix : "";
 			wl.userColor = uColor;
 			wl.body = chunk;
@@ -908,6 +923,10 @@ void PlayersScreen::renderChatPanel(int xm, int ym)
 			}
 			if (wl.isFirst) {
 				int x = px0 + 6;
+				if (wl.isOwner) {
+					drawString(font, "[Owner] ", x, ly, 0xffffd24d);
+					x += font->width("[Owner] ");
+				}
 				drawString(font, wl.user, x, ly, wl.userColor);
 				int uw = font->width(wl.user);
 				ChatMentions::drawWithMentions(font, wl.body, x + uw, ly, 0xf0f0f0, _accountName, 255, true);

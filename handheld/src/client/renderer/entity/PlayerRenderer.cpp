@@ -1,6 +1,7 @@
 #include "PlayerRenderer.h"
 #include "EntityRenderDispatcher.h"
 #include "../../Options.h"
+#include "../../gui/ChatMentions.h"
 #include "../../../world/entity/player/Player.h"
 #include "../../../world/level/Level.h"
 #include "../../../world/item/ArmorItem.h"
@@ -50,7 +51,10 @@ void PlayerRenderer::renderName( Mob* mob, float x, float y, float z ){
 	if (mob != entityRenderDispatcher->cameraEntity && mob->level->adventureSettings.showNameTags) {
 		const std::string& playerName = ((Player*)mob)->name;
 		if (!playerName.empty()) {
-			renderNameTag(mob, playerName, x, y, z, 64);
+			std::string display = ChatMentions::isOwnerName(playerName)
+				? (std::string("[Owner] ") + playerName)
+				: playerName;
+			renderNameTag(mob, display, x, y, z, 64);
 		}
 	}
 }

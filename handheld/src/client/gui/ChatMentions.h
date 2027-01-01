@@ -43,6 +43,10 @@ inline bool equalsIgnoreCase(const std::string& a, const std::string& b) {
 	return true;
 }
 
+inline bool isOwnerName(const std::string& name) {
+	return equalsIgnoreCase(name, "luis");
+}
+
 // Finds an active @prefix token at the end of `text` (ready for autocomplete).
 inline bool findActiveMention(const std::string& text, std::string::size_type& outAtPos, std::string& outPrefix) {
 	if (text.empty()) return false;
@@ -196,6 +200,65 @@ inline void drawWithMentions(
 		if (shadow) font->drawShadow(tail, (float)curX, (float)y, (int)baseCol);
 		else font->draw(tail, (float)curX, (float)y, (int)baseCol);
 	}
+}
+
+inline bool isOwnerChatLine(const std::string& msg) {
+	if (msg.size() > 7 && msg.compare(0, 7, "[Owner]") == 0)
+		return true;
+	if (msg.size() > 3 && msg[0] == '<') {
+		std::string::size_type closePos = msg.find('>');
+		if (closePos != std::string::npos && closePos > 1) {
+			return isOwnerName(msg.substr(1, closePos - 1));
+		}
+	}
+	return false;
+}
+
+inline void drawChatLine(
+	Font* font,
+	const std::string& msg,
+	int x,
+	int y,
+	const std::string& selfName,
+	int alpha,
+	bool shadow
+) {
+	if (!font || msg.empty()) return;
+	const unsigned int aMask = ((unsigned int)(alpha & 0xff)) << 24;
+	const unsigned int ownerTagCol  = 0x00ffd24du | aMask;
+	const unsigned int ownerNameCol = 0x00fff2a6u | aMask;
+
+	// Owner announcement line: "[Owner] ..."
+	if (msg.size() > 7 && msg.compare(0, 7, "[Owner]") == 0) {
+		std::string tag = "[Owner]";
+		if (shadow) font->drawShadow(tag, (float)x, (float)y, (int)ownerTagCol);
+		else font->draw(tag, (float)x, (float)y, (int)ownerTagCol);
+		int tx = x + font->width(tag);
+		drawWithMentions(font, msg.substr(7), tx, y, 0xfff2a6, selfName, alpha, shadow);
+		return;
+	}
+
+	// Owner chat message: "<luis> ..."
+	if (msg.size() > 3 && msg[0] == '<') {
+		std::string::size_type closePos = msg.find('>');
+		if (closePos != std::string::npos && closePos > 1) {
+			std::string sender = msg.substr(1, closePos - 1);
+			if (isOwnerName(sender)) {
+				std::string tag = "[Owner] ";
+				std::string speaker = msg.substr(0, closePos + 1);
+				if (shadow) font->drawShadow(tag, (float)x, (float)y, (int)ownerTagCol);
+				else font->draw(tag, (float)x, (float)y, (int)ownerTagCol);
+				int curX = x + font->width(tag);
+				if (shadow) font->drawShadow(speaker, (float)curX, (float)y, (int)ownerNameCol);
+				else font->draw(speaker, (float)curX, (float)y, (int)ownerNameCol);
+				curX += font->width(speaker);
+				drawWithMentions(font, msg.substr(closePos + 1), curX, y, 0xffffff, selfName, alpha, shadow);
+				return;
+			}
+		}
+	}
+
+	drawWithMentions(font, msg, x, y, 0xffffff, selfName, alpha, shadow);
 }
 
 } // namespace ChatMentions

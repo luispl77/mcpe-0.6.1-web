@@ -34,6 +34,7 @@
 #include "client/gui/Screen.h"
 #include "client/player/input/IInputHolder.h"
 #include "network/RakNetInstance.h"
+#include "client/renderer/LevelRenderer.h"
 
 static SDL_Window* g_window = 0;
 static bool g_running = true;
@@ -109,6 +110,17 @@ static bool g_storageReady = false;
 extern "C" EMSCRIPTEN_KEEPALIVE void mcpe_storage_ready()
 {
 	g_storageReady = true;
+}
+
+extern "C" EMSCRIPTEN_KEEPALIVE void mcpe_reload_options()
+{
+	if (g_state.app) {
+		g_state.app->options.initDefaultValues();
+		g_state.app->reloadOptions();
+		g_state.app->useAmbientOcclusion = g_state.app->options.ambientOcclusion;
+		if (g_state.app->levelRenderer)
+			g_state.app->levelRenderer->allChanged();
+	}
 }
 
 /** A character typed into the page's off-screen input.

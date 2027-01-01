@@ -73,6 +73,7 @@ private:
 	RectangleArea* aDown;
 	RectangleArea* aPause;
 	RectangleArea* aChat;
+	RectangleArea* aPlayers;
 	RectangleArea _topButtonsArea;
 	//RectangleArea* aUpJump;
 	RectangleArea* aJump;
@@ -84,7 +85,7 @@ private:
 	bool _allowHeightChange;
 	float _sneakTapTime;
 
-	bool _buttons[8];
+	bool _buttons[10];
 	bool isButtonDown(int areaId);
 	void rebuild();
 };
