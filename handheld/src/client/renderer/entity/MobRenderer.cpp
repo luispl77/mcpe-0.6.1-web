@@ -194,48 +194,66 @@ void MobRenderer::renderName(Mob* mob, float x, float y, float z) {
 }
 
 void MobRenderer::renderNameTag(Mob* mob, const std::string& name, float x, float y, float z, int maxDist) {
-	float dist = mob->distanceToSqr(entityRenderDispatcher->cameraEntity);
+	if (name.empty() || !entityRenderDispatcher->cameraEntity)
+		return;
 
-	if (dist > maxDist*maxDist)
+	const bool sneaking = mob->isSneaking();
+	const int range = sneaking ? (maxDist < 32 ? maxDist : 32) : maxDist;
+	float dist = mob->distanceToSqr(entityRenderDispatcher->cameraEntity);
+	if (dist > (float)(range * range))
 		return;
 
 	Font* font = getFont();
+	if (!font)
+		return;
 
 	float size = 1.60f;
-	float s = 1 / 60.0f * size;
+	float s = (1.0f / 60.0f) * size;
+	float yTag = y - mob->heightOffset + mob->bbHeight + 0.65f;
 
 	glPushMatrix2();
-	glTranslatef2((float) x + 0, (float) y + 1.0f /*2.3f*/, (float) z);
+	glTranslatef2((float) x, yTag, (float) z);
 
 	glRotatef2(-entityRenderDispatcher->playerRotY, 0, 1, 0);
 	glRotatef2(entityRenderDispatcher->playerRotX, 1, 0, 0);
 
 	glScalef2(-s, -s, s);
 
+	glDisable2(GL_CULL_FACE);
+	glDisable2(GL_ALPHA_TEST);
 	glDepthMask(false);
-	glDisable2(GL_DEPTH_TEST);
+	if (!sneaking) {
+		glDisable2(GL_DEPTH_TEST);
+	}
 	glEnable2(GL_BLEND);
 	glBlendFunc2(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 	Tesselator& t = Tesselator::instance;
 
+	const float hw = font->width(name) * 0.5f;
 	glDisable2(GL_TEXTURE_2D);
 	t.begin();
-	int w = font->width(name) / 2;
 	t.color(0.0f, 0.0f, 0.0f, 0.25f);
-	t.vertex(-(float)w - 1, -1, 0);
-	t.vertex(-(float)w - 1, +8, 0);
-	t.vertex(+(float)w + 1, +8, 0);
-	t.vertex(+(float)w + 1, -1, 0);
-	//t.end();
+	t.vertex(-hw - 1.0f, -1.0f, 0.0f);
+	t.vertex(-hw - 1.0f, +8.0f, 0.0f);
+	t.vertex(+hw + 1.0f, +8.0f, 0.0f);
+	t.vertex(+hw + 1.0f, -1.0f, 0.0f);
 	t.draw();
 	glEnable2(GL_TEXTURE_2D);
-	const float fnameWidth = (float)font->width(name) / -2;
-	font->draw(name, fnameWidth, 0, 0x20ffffff);
-	glEnable2(GL_DEPTH_TEST);
 
+	if (sneaking) {
+		font->draw(name, -hw, 0.0f, 0x20ffffff);
+	} else {
+		font->draw(name, -hw, 0.0f, 0x20ffffff);
+		glEnable2(GL_DEPTH_TEST);
+		glDepthMask(true);
+		font->draw(name, -hw, 0.0f, 0xffffffff);
+	}
+
+	glEnable2(GL_DEPTH_TEST);
 	glDepthMask(true);
-	font->draw(name, (float) fnameWidth, 0, 0xffffffff);
 	glDisable2(GL_BLEND);
+	glEnable2(GL_ALPHA_TEST);
+	glEnable2(GL_CULL_FACE);
 	glColor4f2(1, 1, 1, 1);
 	glPopMatrix2();
 }

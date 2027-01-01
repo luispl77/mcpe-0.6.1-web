@@ -329,7 +329,7 @@ void Font::drawSlow( const char* str, float x, float y, int color, bool darken /
 
 	Tesselator& t = Tesselator::instance;
 	t.begin();
-	int alpha = (0xff000000 & color) >> 24;
+	int alpha = (color >> 24) & 0xff;
 	if (!alpha) alpha = 0xff;
 	t.color((color >> 16) & 0xff, (color >> 8) & 0xff, color & 0xff, alpha);
 	

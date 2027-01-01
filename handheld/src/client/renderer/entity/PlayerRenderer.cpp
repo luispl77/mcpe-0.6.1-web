@@ -1,5 +1,6 @@
 #include "PlayerRenderer.h"
 #include "EntityRenderDispatcher.h"
+#include "../../Options.h"
 #include "../../../world/entity/player/Player.h"
 #include "../../../world/level/Level.h"
 #include "../../../world/item/ArmorItem.h"
@@ -44,9 +45,13 @@ void PlayerRenderer::setupRotations( Entity* mob, float bob, float bodyRot, floa
 }
 
 void PlayerRenderer::renderName( Mob* mob, float x, float y, float z ){
-	//@todo: figure out how to handle HideGUI
+	if (entityRenderDispatcher->options && entityRenderDispatcher->options->hideGui)
+		return;
 	if (mob != entityRenderDispatcher->cameraEntity && mob->level->adventureSettings.showNameTags) {
-		renderNameTag(mob, ((Player*)mob)->name, x, y, z, 32);
+		const std::string& playerName = ((Player*)mob)->name;
+		if (!playerName.empty()) {
+			renderNameTag(mob, playerName, x, y, z, 64);
+		}
 	}
 }
 
