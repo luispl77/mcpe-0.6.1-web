@@ -218,6 +218,7 @@ void ChatScreen::updateMentionChips()
 				{ "pos",    false, false, false, false },
 				{ "list",   false, false, false, false },
 				{ "help",   false, false, false, false },
+				{ "give",   true,  false, true,  false },
 				{ "kick",   true,  false, true,  false },
 				{ "ban",    true,  false, true,  false },
 				{ "unban",  true,  false, true,  false },
@@ -278,6 +279,41 @@ void ChatScreen::updateMentionChips()
 						c.isCommand = false;
 						c.x = c.y = c.w = c.h = 0;
 						raw.push_back(c);
+					}
+				}
+			} else if ((isOwner || isMod) && ChatMentions::equalsIgnoreCase(verb, "give")) {
+				if (argIndex == 0) {
+					appendPlayerCommandChips(minecraft, selfName, head, curTok, true, raw);
+				} else if (argIndex == 1) {
+					static const char* kGiveItems[] = {
+						"gold_block", "iron_block", "diamond_block", "diamond", "iron_ingot", "gold_ingot",
+						"coal", "cobblestone", "stone", "grass_block", "dirt", "planks", "oak_log", "glass",
+						"obsidian", "torch", "chest", "furnace", "bed", "tnt", "shears", "wood_door",
+						"diamond_sword", "diamond_pickaxe", "diamond_axe", "diamond_shovel", "bow", "arrow",
+						"bread", "steak", "wool", "glowstone", "nether_reactor", "bookshelf", "ladder", "sign"
+					};
+					const size_t nGive = sizeof(kGiveItems) / sizeof(kGiveItems[0]);
+					for (size_t i = 0; i < nGive; ++i) {
+						if (startsWithICase(kGiveItems[i], curTok)) {
+							CommandChip c;
+							c.label = kGiveItems[i];
+							c.insertText = head + kGiveItems[i] + " ";
+							c.isCommand = false;
+							c.x = c.y = c.w = c.h = 0;
+							raw.push_back(c);
+						}
+					}
+				} else if (argIndex == 2) {
+					static const char* kCounts[] = { "1", "4", "16", "64" };
+					for (size_t i = 0; i < 4; ++i) {
+						if (startsWithICase(kCounts[i], curTok)) {
+							CommandChip c;
+							c.label = kCounts[i];
+							c.insertText = head + kCounts[i];
+							c.isCommand = false;
+							c.x = c.y = c.w = c.h = 0;
+							raw.push_back(c);
+						}
 					}
 				}
 			} else if ((isOwner || isMod) && argIndex == 0 &&

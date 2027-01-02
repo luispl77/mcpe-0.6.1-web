@@ -376,6 +376,254 @@ static void sendPrivateServerMsg(RakNet::RakPeerInterface* rakPeer, const RakNet
 	rakPeer->Send(&replyBs, HIGH_PRIORITY, RELIABLE_ORDERED, 0, source, false);
 }
 
+static std::string normalizeItemKeyServer(const std::string& s)
+{
+	std::string out;
+	out.reserve(s.size());
+	for (size_t i = 0; i < s.size(); ++i) {
+		unsigned char c = (unsigned char)s[i];
+		if (c == '_' || c == '-' || c == ' ') continue;
+		out.push_back((char)tolower(c));
+	}
+	return out;
+}
+
+static bool parseStrictIntServer(const std::string& s, int& out)
+{
+	if (s.empty()) return false;
+	char* endp = NULL;
+	long v = strtol(s.c_str(), &endp, 10);
+	if (endp == s.c_str() || *endp != '\0') return false;
+	out = (int)v;
+	return true;
+}
+
+static bool resolveGiveItemServer(const std::string& token, int& outId, int& outAux, std::string& outName)
+{
+	if (token.empty()) return false;
+	std::string mainPart = token;
+	int explicitAux = -1;
+	size_t colon = token.find(':');
+	if (colon != std::string::npos) {
+		mainPart = token.substr(0, colon);
+		std::string auxStr = token.substr(colon + 1);
+		if (!parseStrictIntServer(auxStr, explicitAux) || explicitAux < 0 || explicitAux > 32767)
+			return false;
+	}
+
+	int parsedId = 0;
+	if (parseStrictIntServer(mainPart, parsedId)) {
+		if (parsedId <= 0 || parsedId >= 512 || !Item::items[parsedId])
+			return false;
+		outId = parsedId;
+		outAux = (explicitAux >= 0) ? explicitAux : 0;
+		outName = Item::items[parsedId]->getDescriptionId();
+		if (outName.compare(0, 5, "tile.") == 0 || outName.compare(0, 5, "item.") == 0)
+			outName = outName.substr(5);
+		return true;
+	}
+
+	std::string key = normalizeItemKeyServer(mainPart);
+	if (key.empty()) return false;
+
+	struct GiveAlias { const char* key; int id; int aux; const char* label; };
+	static const GiveAlias kAliases[] = {
+		{ "stone", 1, 0, "stone" },
+		{ "grass", 2, 0, "grass_block" },
+		{ "grassblock", 2, 0, "grass_block" },
+		{ "dirt", 3, 0, "dirt" },
+		{ "cobble", 4, 0, "cobblestone" },
+		{ "cobblestone", 4, 0, "cobblestone" },
+		{ "planks", 5, 0, "planks" },
+		{ "wood", 5, 0, "planks" },
+		{ "oakplanks", 5, 0, "planks" },
+		{ "sapling", 6, 0, "sapling" },
+		{ "bedrock", 7, 0, "bedrock" },
+		{ "sand", 12, 0, "sand" },
+		{ "gravel", 13, 0, "gravel" },
+		{ "goldore", 14, 0, "gold_ore" },
+		{ "ironore", 15, 0, "iron_ore" },
+		{ "coalore", 16, 0, "coal_ore" },
+		{ "log", 17, 0, "oak_log" },
+		{ "oaklog", 17, 0, "oak_log" },
+		{ "sprucelog", 17, 1, "spruce_log" },
+		{ "birchlog", 17, 2, "birch_log" },
+		{ "leaves", 18, 0, "leaves" },
+		{ "glass", 20, 0, "glass" },
+		{ "lapisore", 21, 0, "lapis_ore" },
+		{ "lapisblock", 22, 0, "lapis_block" },
+		{ "sandstone", 24, 0, "sandstone" },
+		{ "wool", 35, 0, "wool" },
+		{ "cloth", 35, 0, "wool" },
+		{ "flower", 37, 0, "flower" },
+		{ "rose", 38, 0, "rose" },
+		{ "goldblock", 41, 0, "gold_block" },
+		{ "goldblocks", 41, 0, "gold_block" },
+		{ "blockgold", 41, 0, "gold_block" },
+		{ "ironblock", 42, 0, "iron_block" },
+		{ "ironblocks", 42, 0, "iron_block" },
+		{ "slab", 44, 0, "stone_slab" },
+		{ "bricks", 45, 0, "bricks" },
+		{ "brickblock", 45, 0, "bricks" },
+		{ "tnt", 46, 0, "tnt" },
+		{ "bookshelf", 47, 0, "bookshelf" },
+		{ "mossycobble", 48, 0, "mossy_cobblestone" },
+		{ "obsidian", 49, 0, "obsidian" },
+		{ "torch", 50, 0, "torch" },
+		{ "oakstairs", 53, 0, "oak_stairs" },
+		{ "chest", 54, 0, "chest" },
+		{ "diamondore", 56, 0, "diamond_ore" },
+		{ "diamondblock", 57, 0, "diamond_block" },
+		{ "diamondblocks", 57, 0, "diamond_block" },
+		{ "craftingtable", 58, 0, "crafting_table" },
+		{ "workbench", 58, 0, "crafting_table" },
+		{ "furnace", 61, 0, "furnace" },
+		{ "ladder", 65, 0, "ladder" },
+		{ "cobblestairs", 67, 0, "cobble_stairs" },
+		{ "snow", 80, 0, "snow" },
+		{ "cactus", 81, 0, "cactus" },
+		{ "clayblock", 82, 0, "clay_block" },
+		{ "fence", 85, 0, "fence" },
+		{ "netherrack", 87, 0, "netherrack" },
+		{ "glowstone", 89, 0, "glowstone" },
+		{ "stonebricks", 98, 0, "stone_bricks" },
+		{ "glasspane", 102, 0, "glass_pane" },
+		{ "melonblock", 103, 0, "melon_block" },
+		{ "fencegate", 107, 0, "fence_gate" },
+		{ "netherbrick", 112, 0, "nether_brick" },
+		{ "quartzblock", 155, 0, "quartz_block" },
+		{ "stonecutter", 245, 0, "stonecutter" },
+		{ "glowingobsidian", 246, 0, "glowing_obsidian" },
+		{ "netherreactor", 247, 0, "nether_reactor" },
+		{ "reactor", 247, 0, "nether_reactor" },
+		{ "ironshovel", 256, 0, "iron_shovel" },
+		{ "ironpickaxe", 257, 0, "iron_pickaxe" },
+		{ "ironaxe", 258, 0, "iron_axe" },
+		{ "flintandsteel", 259, 0, "flint_and_steel" },
+		{ "apple", 260, 0, "apple" },
+		{ "bow", 261, 0, "bow" },
+		{ "arrow", 262, 0, "arrow" },
+		{ "arrows", 262, 0, "arrow" },
+		{ "coal", 263, 0, "coal" },
+		{ "charcoal", 263, 1, "charcoal" },
+		{ "diamond", 264, 0, "diamond" },
+		{ "diamonds", 264, 0, "diamond" },
+		{ "iron", 265, 0, "iron_ingot" },
+		{ "ironingot", 265, 0, "iron_ingot" },
+		{ "gold", 266, 0, "gold_ingot" },
+		{ "goldingot", 266, 0, "gold_ingot" },
+		{ "ironsword", 267, 0, "iron_sword" },
+		{ "woodsword", 268, 0, "wood_sword" },
+		{ "woodshovel", 269, 0, "wood_shovel" },
+		{ "woodpickaxe", 270, 0, "wood_pickaxe" },
+		{ "woodaxe", 271, 0, "wood_axe" },
+		{ "stonesword", 272, 0, "stone_sword" },
+		{ "stoneshovel", 273, 0, "stone_shovel" },
+		{ "stonepickaxe", 274, 0, "stone_pickaxe" },
+		{ "stoneaxe", 275, 0, "stone_axe" },
+		{ "diamondsword", 276, 0, "diamond_sword" },
+		{ "diamondshovel", 277, 0, "diamond_shovel" },
+		{ "diamondpickaxe", 278, 0, "diamond_pickaxe" },
+		{ "diamondaxe", 279, 0, "diamond_axe" },
+		{ "stick", 280, 0, "stick" },
+		{ "bowl", 281, 0, "bowl" },
+		{ "mushroomstew", 282, 0, "mushroom_stew" },
+		{ "goldsword", 283, 0, "gold_sword" },
+		{ "goldshovel", 284, 0, "gold_shovel" },
+		{ "goldpickaxe", 285, 0, "gold_pickaxe" },
+		{ "goldaxe", 286, 0, "gold_axe" },
+		{ "string", 287, 0, "string" },
+		{ "feather", 288, 0, "feather" },
+		{ "gunpowder", 289, 0, "gunpowder" },
+		{ "woodhoe", 290, 0, "wood_hoe" },
+		{ "stonehoe", 291, 0, "stone_hoe" },
+		{ "ironhoe", 292, 0, "iron_hoe" },
+		{ "diamondhoe", 293, 0, "diamond_hoe" },
+		{ "goldhoe", 294, 0, "gold_hoe" },
+		{ "seeds", 295, 0, "seeds" },
+		{ "wheat", 296, 0, "wheat" },
+		{ "bread", 297, 0, "bread" },
+		{ "leatherhelmet", 298, 0, "leather_helmet" },
+		{ "leatherchestplate", 299, 0, "leather_chestplate" },
+		{ "leatherleggings", 300, 0, "leather_leggings" },
+		{ "leatherboots", 301, 0, "leather_boots" },
+		{ "ironhelmet", 306, 0, "iron_helmet" },
+		{ "ironchestplate", 307, 0, "iron_chestplate" },
+		{ "ironleggings", 308, 0, "iron_leggings" },
+		{ "ironboots", 309, 0, "iron_boots" },
+		{ "diamondhelmet", 310, 0, "diamond_helmet" },
+		{ "diamondchestplate", 311, 0, "diamond_chestplate" },
+		{ "diamondleggings", 312, 0, "diamond_leggings" },
+		{ "diamondboots", 313, 0, "diamond_boots" },
+		{ "goldhelmet", 314, 0, "gold_helmet" },
+		{ "goldchestplate", 315, 0, "gold_chestplate" },
+		{ "goldleggings", 316, 0, "gold_leggings" },
+		{ "goldboots", 317, 0, "gold_boots" },
+		{ "flint", 318, 0, "flint" },
+		{ "porkchop", 319, 0, "porkchop" },
+		{ "cookedporkchop", 320, 0, "cooked_porkchop" },
+		{ "painting", 321, 0, "painting" },
+		{ "sign", 323, 0, "sign" },
+		{ "door", 324, 0, "wood_door" },
+		{ "wooddoor", 324, 0, "wood_door" },
+		{ "irondoor", 330, 0, "iron_door" },
+		{ "snowball", 332, 0, "snowball" },
+		{ "leather", 334, 0, "leather" },
+		{ "brick", 336, 0, "brick" },
+		{ "clay", 337, 0, "clay" },
+		{ "sugarcane", 338, 0, "sugarcane" },
+		{ "reeds", 338, 0, "sugarcane" },
+		{ "paper", 339, 0, "paper" },
+		{ "book", 340, 0, "book" },
+		{ "slimeball", 341, 0, "slimeball" },
+		{ "egg", 344, 0, "egg" },
+		{ "compass", 345, 0, "compass" },
+		{ "clock", 347, 0, "clock" },
+		{ "glowstonedust", 348, 0, "glowstone_dust" },
+		{ "dye", 351, 0, "dye" },
+		{ "bonemeal", 351, 15, "bone_meal" },
+		{ "bone", 352, 0, "bone" },
+		{ "sugar", 353, 0, "sugar" },
+		{ "bed", 355, 0, "bed" },
+		{ "shears", 359, 0, "shears" },
+		{ "melon", 360, 0, "melon" },
+		{ "melonseeds", 362, 0, "melon_seeds" },
+		{ "beef", 363, 0, "raw_beef" },
+		{ "rawbeef", 363, 0, "raw_beef" },
+		{ "steak", 364, 0, "steak" },
+		{ "cookedbeef", 364, 0, "steak" },
+		{ "chicken", 365, 0, "chicken" },
+		{ "cookedchicken", 366, 0, "cooked_chicken" },
+		{ "quartz", 406, 0, "nether_quartz" },
+		{ "netherquartz", 406, 0, "nether_quartz" },
+	};
+	const size_t nAliases = sizeof(kAliases) / sizeof(kAliases[0]);
+	for (size_t i = 0; i < nAliases; ++i) {
+		if (key == kAliases[i].key && kAliases[i].id > 0 && kAliases[i].id < 512 && Item::items[kAliases[i].id]) {
+			outId = kAliases[i].id;
+			outAux = (explicitAux >= 0) ? explicitAux : kAliases[i].aux;
+			outName = kAliases[i].label;
+			return true;
+		}
+	}
+
+	// Fallback: match any registered Item::items[id]->getDescriptionId() (without tile./item. prefix)
+	for (int id = 1; id < 512; ++id) {
+		Item* it = Item::items[id];
+		if (!it) continue;
+		std::string desc = it->getDescriptionId();
+		if (desc.compare(0, 5, "tile.") == 0 || desc.compare(0, 5, "item.") == 0)
+			desc = desc.substr(5);
+		if (!desc.empty() && normalizeItemKeyServer(desc) == key) {
+			outId = id;
+			outAux = (explicitAux >= 0) ? explicitAux : 0;
+			outName = desc;
+			return true;
+		}
+	}
+	return false;
+}
+
 static Player* findPlayerByQueryServer(Level* level, const std::string& query)
 {
 	if (!level || query.empty()) return NULL;
@@ -489,9 +737,9 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, MessageP
 		if (verb.empty() || equalsIgnoreCaseServer(verb, "help")) {
 			std::string h;
 			if (isOwner)
-				h = "Commands: /tp /spawn /top /time /day /night /pos /list /kick /ban /unban /mod /unmod /say";
+				h = "Commands: /give /tp /spawn /top /time /day /night /pos /list /kick /ban /unban /mod /unmod /say";
 			else if (isMod)
-				h = "Commands: /tp /spawn /top /time /day /night /pos /list /kick /ban /unban /say";
+				h = "Commands: /give /tp /spawn /top /time /day /night /pos /list /kick /ban /unban /say";
 			else if (isCreative)
 				h = "Creative commands: /tp <player|x y z> /spawn /top /time <day|night> /pos /list";
 			else
@@ -665,6 +913,113 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, MessageP
 			SetTimePacket tp(level->getTime());
 			raknetInstance->send(tp);
 			displayGameMessage("Time set to " + lbl);
+			return;
+		}
+		if (equalsIgnoreCaseServer(verb, "give")) {
+			if (!isOwner && !isMod) {
+				sendPrivateServerMsg(rakPeer, source, "/give is only available to admins and moderators");
+				return;
+			}
+			if (args.size() < 2) {
+				sendPrivateServerMsg(rakPeer, source, "Usage: /give <player> <item|id> [count] [damage]");
+				return;
+			}
+			Player* target = NULL;
+			size_t itemArgIdx = 2;
+			if (equalsIgnoreCaseServer(args[1], "me") || equalsIgnoreCaseServer(args[1], "@s")) {
+				target = player;
+			} else if (Player* found = findPlayerByQueryServer(level, args[1])) {
+				target = found;
+			} else {
+				// Allow shorthand: /give <item> [count] [damage] -> give to self
+				int testId = 0, testAux = 0;
+				std::string testName;
+				if (resolveGiveItemServer(args[1], testId, testAux, testName)) {
+					target = player;
+					itemArgIdx = 1;
+				} else {
+					sendPrivateServerMsg(rakPeer, source, "Player not found: " + args[1]);
+					return;
+				}
+			}
+			if (args.size() <= itemArgIdx) {
+				sendPrivateServerMsg(rakPeer, source, "Usage: /give <player> <item|id> [count] [damage]");
+				return;
+			}
+			int itemId = 0, itemAux = 0;
+			std::string itemLabel;
+			if (!resolveGiveItemServer(args[itemArgIdx], itemId, itemAux, itemLabel)) {
+				sendPrivateServerMsg(rakPeer, source, "Unknown item: " + args[itemArgIdx] + " (use name like gold_block or numeric ID like 41)");
+				return;
+			}
+			int totalCount = 1;
+			if (args.size() > itemArgIdx + 1) {
+				if (!parseStrictIntServer(args[itemArgIdx + 1], totalCount) || totalCount <= 0) {
+					sendPrivateServerMsg(rakPeer, source, "Invalid count: " + args[itemArgIdx + 1]);
+					return;
+				}
+				if (totalCount > 256) totalCount = 256;
+			}
+			if (args.size() > itemArgIdx + 2) {
+				int extraAux = 0;
+				if (!parseStrictIntServer(args[itemArgIdx + 2], extraAux) || extraAux < 0 || extraAux > 32767) {
+					sendPrivateServerMsg(rakPeer, source, "Invalid damage value: " + args[itemArgIdx + 2]);
+					return;
+				}
+				itemAux = extraAux;
+			}
+
+			ItemInstance sample(itemId, 1, itemAux);
+			int maxStack = sample.getMaxStackSize();
+			if (maxStack <= 0) maxStack = 1;
+			if (maxStack > 64) maxStack = 64;
+
+			int left = totalCount;
+			int addedToInv = 0;
+			int droppedAtFeet = 0;
+			while (left > 0) {
+				int chunk = (left > maxStack) ? maxStack : left;
+				ItemInstance stack(itemId, chunk, itemAux);
+				int before = stack.count;
+				target->inventory->add(&stack);
+				int put = before - stack.count;
+				addedToInv += put;
+				if (stack.count > 0) {
+					ItemEntity* dropEnt = new ItemEntity(level, target->x, target->y, target->z, stack);
+					dropEnt->xd = 0.0f;
+					dropEnt->yd = 0.1f;
+					dropEnt->zd = 0.0f;
+					dropEnt->throwTime = 0;
+					level->addEntity(dropEnt);
+					droppedAtFeet += stack.count;
+				}
+				left -= chunk;
+			}
+
+			if (addedToInv > 0 && !minecraft->isCreativeMode()) {
+				SendInventoryPacket invSync(target, false);
+				RakNet::BitStream bs;
+				invSync.write(&bs);
+				rakPeer->Send(&bs, HIGH_PRIORITY, RELIABLE_ORDERED, 0, target->owner, false);
+			}
+			level->playSound(target, "random.pop", 0.3f, 1.8f);
+
+			char buf[192];
+			if (droppedAtFeet > 0) {
+				snprintf(buf, sizeof(buf), "Gave %dx %s (%d:%d) to %s (%d in inv, %d dropped)",
+					totalCount, itemLabel.c_str(), itemId, itemAux, target->name.c_str(), addedToInv, droppedAtFeet);
+			} else {
+				snprintf(buf, sizeof(buf), "Gave %dx %s (%d:%d) to %s",
+					totalCount, itemLabel.c_str(), itemId, itemAux, target->name.c_str());
+			}
+			sendPrivateServerMsg(rakPeer, source, buf);
+			if (target != player) {
+				char tbuf[160];
+				snprintf(tbuf, sizeof(tbuf), "%s gave you %dx %s", player->name.c_str(), totalCount, itemLabel.c_str());
+				sendPrivateServerMsg(rakPeer, target->owner, tbuf);
+			}
+			LOGI("[GIVE] %s -> %s item=%d aux=%d count=%d inv=%d drop=%d\n",
+				player->name.c_str(), target->name.c_str(), itemId, itemAux, totalCount, addedToInv, droppedAtFeet);
 			return;
 		}
 		if ((isOwner || isMod) && equalsIgnoreCaseServer(verb, "say") && !rest.empty()) {
