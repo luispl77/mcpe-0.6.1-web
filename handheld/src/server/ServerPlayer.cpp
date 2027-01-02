@@ -29,7 +29,8 @@ ServerPlayer::ServerPlayer( Minecraft* minecraft, Level* level )
 :   super(level, minecraft->isCreativeMode()),
 	_mc(minecraft),
 	_sentHealth(-999),
-	_containerCounter(0)
+	_containerCounter(0),
+	_containerOpenTick(0)
 {
 	hasFakeInventory = true;
 	footSize = 0;
@@ -187,10 +188,12 @@ void ServerPlayer::hurtArmor(int dmg) {
 
 void ServerPlayer::openContainer( ChestTileEntity* container) {
 	if (!container || !container->stillValid(this)) return;
-	// Ignore rapid double-click / duplicate open on the same chest while already open
+	// Ignore rapid double-click on the same chest (<1.5s), but allow clean reopen if client lost its screen
 	if (containerMenu && containerMenu->containerType == ContainerType::CONTAINER
 	    && containerMenu->tileEntityDestroyedIsInvalid(container->runningId)) {
-		return;
+		if (tickCount - _containerOpenTick < 30)
+			return;
+		doCloseContainer();
 	}
 	// Prevent two-player simultaneous chest access (client-authoritative slot sync dupe)
 	if (level) {
@@ -208,6 +211,7 @@ void ServerPlayer::openContainer( ChestTileEntity* container) {
 	nextContainerCounter();
 	ContainerOpenPacket packet(_containerCounter, ContainerType::CONTAINER, container->getName(), container->getContainerSize());
 	_mc->raknetInstance->send(owner, packet);
+	_containerOpenTick = tickCount;
 	setContainerMenu(new ContainerMenu(container, container->runningId));
 }
 
@@ -215,7 +219,9 @@ void ServerPlayer::openFurnace( FurnaceTileEntity* furnace ) {
 	if (!furnace || !furnace->stillValid(this)) return;
 	if (containerMenu && containerMenu->containerType == ContainerType::FURNACE
 	    && containerMenu->tileEntityDestroyedIsInvalid(furnace->runningId)) {
-		return;
+		if (tickCount - _containerOpenTick < 30)
+			return;
+		doCloseContainer();
 	}
 	if (level) {
 		for (unsigned int i = 0; i < level->players.size(); ++i) {
@@ -232,6 +238,7 @@ void ServerPlayer::openFurnace( FurnaceTileEntity* furnace ) {
 	nextContainerCounter();
 	ContainerOpenPacket packet(_containerCounter, ContainerType::FURNACE, furnace->getName(), furnace->getContainerSize());
 	_mc->raknetInstance->send(owner, packet);
+	_containerOpenTick = tickCount;
 	setContainerMenu(new FurnaceMenu(furnace));
 }
 
@@ -246,7 +253,9 @@ void ServerPlayer::closeContainer() {
 void ServerPlayer::doCloseContainer() {
 	if (!containerMenu) {
 		LOGE("Container is missing @ doCloseContainer!\n");
+		return;
 	}
+	LOGI("Client closed container\n");
 	setContainerMenu(NULL);
 }
 

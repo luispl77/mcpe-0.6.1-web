@@ -193,6 +193,7 @@ void ChestScreen::setupPositions() {
 }
 
 void ChestScreen::tick() {
+	super::tick();
 	if (inventoryPane)
 		inventoryPane->tick();
 

@@ -179,6 +179,7 @@ void FurnaceScreen::setupPositions() {
 }
 
 void FurnaceScreen::tick() {
+	super::tick();
 	if (inventoryPane)
 		inventoryPane->tick();
 

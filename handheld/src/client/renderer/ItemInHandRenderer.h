@@ -11,6 +11,8 @@ class Minecraft;
 
 typedef struct RenderCall {
 	int itemId;
+	int itemAux;
+	int itemIcon;
 	RenderChunk chunk;
 	std::string	texture;
 	bool		isFlat;

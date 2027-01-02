@@ -53,7 +53,8 @@ LocalPlayer::LocalPlayer(Minecraft* minecraft, Level* level, User* user, int dim
 	sentInventoryDelay(40),
 	spawnWaitTicks(0),
 	autoJumpEnabled(true),
-	armorTypeHash(0)
+	armorTypeHash(0),
+	pendingContainerId(-1)
 {
 	for (int i = 0; i < 9; ++i)
 		sentInventoryLinks[i] = -1;

@@ -149,6 +149,7 @@ public:
 
 	PacketPriority priority;
 	PacketReliability reliability;
+	char orderingChannel;
 };
 
 

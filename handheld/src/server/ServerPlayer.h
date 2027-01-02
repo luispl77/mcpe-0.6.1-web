@@ -52,6 +52,7 @@ private:
 	Minecraft* _mc;
     int _sentHealth;
 	int _containerCounter;
+	int _containerOpenTick;
 };
 
 #endif /*ServerPlayer_H__*/

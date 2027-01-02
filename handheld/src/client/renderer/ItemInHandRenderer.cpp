@@ -39,6 +39,8 @@ ItemInHandRenderer::ItemInHandRenderer( Minecraft* mc )
 
 	for (int i = 0; i < MaxNumRenderObjects; ++i) {
 		renderObjects[i].itemId = -1;
+		renderObjects[i].itemAux = -1;
+		renderObjects[i].itemIcon = -1;
 		renderObjects[i].chunk.vboId = ids[i];
 		//LOGI("IDS: %d\n", ids[i]);
 	}
@@ -71,37 +73,46 @@ void ItemInHandRenderer::renderItem(Mob* mob,  ItemInstance* item )
 	//Stopwatch& w = handler.get("item:" + Tile::tiles[item->id]->getDescriptionId());
 	//w.start();
 
+	if (!item) return;
 	int itemId = item->id;
-	// Ugly hack, but what the heck, I don't have time at the moment
-	// Use spare slots between 200 and 255 (for now) for items with different
-	// graphics per data. @note: Check Tile.cpp for needed IDs to override
+	const int aux = item->getAuxValue();
+	// Map data-variant items/blocks onto dedicated spare VBO cache slots
+	// so multiple variants (e.g. dyes, wool, logs, sandstone) never clobber each other.
 	if (itemId == Tile::cloth->id) {
-		itemId = 200 + item->getAuxValue(); // 200 to 215
+		itemId = 200 + (aux & 15); // 200 to 215
 	} else if (itemId == Tile::treeTrunk->id) {
-		itemId = 216 + item->getAuxValue(); // 216 to 219 @treeTrunk
+		itemId = 216 + (aux & 3); // 216 to 219 @treeTrunk
 	} else if (itemId == Tile::sapling->id) {
-		itemId = 220 + item->getAuxValue(); // 220 to 223 @sapling
+		itemId = 220 + (aux & 3); // 220 to 223 @sapling
 	} else if (itemId == Tile::stoneSlabHalf->id) {
-		itemId = 224 + item->getAuxValue(); // 224 to 231 @stoneslab
+		itemId = 224 + (aux & 7); // 224 to 231 @stoneslab
 	} else if (itemId == ((Tile*)Tile::leaves)->id) {
-		itemId = 232 + (item->getAuxValue() & LeafTile::LEAF_TYPE_MASK); // 232 to 235 @leaves
+		itemId = 232 + (aux & LeafTile::LEAF_TYPE_MASK); // 232 to 235 @leaves
+	} else if (Item::dye_powder && itemId == Item::dye_powder->id) {
+		itemId = 464 + (aux & 15); // 464 to 479 @dye_powder
+	} else if (Tile::sandStone && itemId == Tile::sandStone->id) {
+		itemId = 480 + (aux & 3); // 480 to 483 @sandStone
+	} else if (Tile::stoneBrickSmooth && itemId == Tile::stoneBrickSmooth->id) {
+		itemId = 484 + (aux & 3); // 484 to 487 @stoneBrickSmooth
+	} else if (Tile::quartzBlock && itemId == Tile::quartzBlock->id) {
+		itemId = 488 + (aux & 3); // 488 to 491 @quartzBlock
 	}
+	if (itemId < 0 || itemId >= MaxNumRenderObjects) return;
 
 	RenderCall& renderObject = renderObjects[itemId];
 	int itemIcon = item->getIcon();
-	if(mob != NULL) {
+	if (mob != NULL) {
 		itemIcon = mob->getItemInHandIcon(item, 0);
 	}
-	
-	bool reTesselate(false);
-	if(itemIcon != lastIconRendered && lastItemRendered == itemId)
-		reTesselate  = true;
+
+	const bool is3D = (item->id < 256 && Tile::tiles[item->id] != NULL && TileRenderer::canRender(Tile::tiles[item->id]->getRenderShape()));
+	const int cacheAux = is3D ? aux : 0;
+	const bool reTesselate = (renderObject.itemId != itemId || renderObject.itemIcon != itemIcon || renderObject.itemAux != cacheAux);
 	lastItemRendered = itemId;
 	lastIconRendered = itemIcon;
-	//const int aux = item->getAuxValue();
 
-	if (renderObject.itemId == -1 || reTesselate) {
-		if (item->id < 256 && TileRenderer::canRender(Tile::tiles[item->id]->getRenderShape())) {
+	if (reTesselate) {
+		if (is3D) {
 			Tesselator& t = Tesselator::instance;
 			t.beginOverride();
 
@@ -110,14 +121,18 @@ void ItemInHandRenderer::renderItem(Mob* mob,  ItemInstance* item )
 				renderedItemId = ((Tile*)Tile::leaves_carried)->id;
 			if (renderedItemId == Tile::grass->id)
 				renderedItemId = Tile::grass_carried->id;
-			tileRenderer.renderTile(Tile::tiles[renderedItemId], item->getAuxValue());
+			tileRenderer.renderTile(Tile::tiles[renderedItemId], aux);
 			renderObject.chunk = t.endOverride(renderObject.chunk.vboId);
 
 			renderObject.texture = "terrain.png";
 			renderObject.itemId = itemId;
+			renderObject.itemAux = cacheAux;
+			renderObject.itemIcon = itemIcon;
 			renderObject.isFlat = false;
 		} else {
 			renderObject.itemId = itemId;
+			renderObject.itemAux = cacheAux;
+			renderObject.itemIcon = itemIcon;
 			renderObject.isFlat = true;
 
 			if (item->id < 256) {
@@ -529,6 +544,8 @@ void ItemInHandRenderer::onGraphicsReset()
 
 	for (int i = 0; i < MaxNumRenderObjects; ++i) {
 		renderObjects[i].itemId = -1;
+		renderObjects[i].itemAux = -1;
+		renderObjects[i].itemIcon = -1;
 		renderObjects[i].chunk.vboId = ids[i];
 	}
 }

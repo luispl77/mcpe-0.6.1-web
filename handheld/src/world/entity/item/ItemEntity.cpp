@@ -119,11 +119,20 @@ void ItemEntity::tick()
 		bool shouldSync = restSync ||
 		                  ((tickCount == 4 || tickCount == 12 || tickCount == 25 || tickCount == 45) && moved) ||
 		                  ((tickCount % 15) == 0 && moved);
-		if (shouldSync) {
+		if (shouldSync && !level->players.empty()) {
 			MoveEntityPacket_PosRot posPacket(this);
-			level->raknetInstance->send(posPacket);
 			SetEntityMotionPacket motPacket(this);
-			level->raknetInstance->send(motPacket);
+			const float MAX_ITEM_DIST_SQ = 48.0f * 48.0f;
+			for (unsigned int pi = 0; pi < level->players.size(); ++pi) {
+				Player* p = level->players[pi];
+				if (!p || p->removed) continue;
+				float pdx = p->x - x;
+				float pdz = p->z - z;
+				if (pdx * pdx + pdz * pdz <= MAX_ITEM_DIST_SQ) {
+					level->raknetInstance->send(p->owner, posPacket);
+					level->raknetInstance->send(p->owner, motPacket);
+				}
+			}
 			_sentX = x;
 			_sentY = y;
 			_sentZ = z;
@@ -158,8 +167,7 @@ void ItemEntity::playerTouch( Player* player )
 			LOGI("[PICKUP] %s entity=%d item=%d count=%d\n", player->name.c_str(), entityId, item.id, orgCount);
 			level->playSound(this, "random.pop", 0.3f, ((sharedRandom.nextFloat() - sharedRandom.nextFloat()) * 0.7f + 1.0f) * 2.f);
 			player->take(this, orgCount);
-			//if (item.count <= 0) remove(); //@todo
-			remove();
+			if (item.count <= 0) remove();
 		} else {
 			LOGI("[PICKUP-FAIL] %s entity=%d item=%d count=%d\n", player->name.c_str(), entityId, item.id, orgCount);
 		}

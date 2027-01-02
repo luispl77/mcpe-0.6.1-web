@@ -99,7 +99,7 @@ bool SurvivalMode::destroyBlock( int x, int y, int z, int face ) {
 					ghost->xd = 0.0f;
 					ghost->yd = 0.2f;
 					ghost->zd = 0.0f;
-					ghost->setLifeTime(15);
+					ghost->setLifeTime(25);
 					((MultiPlayerLevel*)minecraft->level)->putEntity(nextPredId, ghost);
 				}
 			}

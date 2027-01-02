@@ -122,7 +122,7 @@ void ServerSideNetworkHandler::redistributePacket(Packet* packet, const RakNet::
 	// broadcast the new player to all other players
 	RakNet::BitStream bitStream;
 	packet->write(&bitStream);
-	rakPeer->Send(&bitStream, packet->priority, packet->reliability, 0, fromPlayer, true);
+	rakPeer->Send(&bitStream, packet->priority, packet->reliability, packet->orderingChannel, fromPlayer, true);
 }
 
 std::string ServerSideNetworkHandler::getChatHistoryPath() const
@@ -759,6 +759,8 @@ void ServerSideNetworkHandler::onDisconnect(const RakNet::RakNetGUID& guid)
 
 			// While we still have them. Two lines further down the entity is
 			// removed from the level and there is nothing left to write.
+			if (player != minecraft->player && player->containerMenu)
+				static_cast<ServerPlayer*>(player)->doCloseContainer();
 			level->savePlayerData(player);
 
 			//RemoveEntityPacket packet(player->entityId);
@@ -825,6 +827,8 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, LoginPac
 			Player* existing = level->players[i];
 			if (existing != minecraft->player && existing->name == loginName && !(existing->owner == source)) {
 				LOGW("%s reconnected; replacing previous session\n", loginName.c_str());
+				if (existing->containerMenu)
+					static_cast<ServerPlayer*>(existing)->doCloseContainer();
 				level->savePlayerData(existing);
 				rakPeer->CloseConnection(existing->owner, false, 0);
 				existing->reallyRemoveIfPlayer = true;
@@ -1183,10 +1187,18 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, RemoveBl
 	if (!level) return;
 
 	Player* player = getPlayer(source);
-	if (!player) return;
+	if (!player) {
+		LOGW("[BLOCK-DROP] no-player guid=%s (%d,%d,%d)\n", source.ToString(), packet->x, (int)packet->y, packet->z);
+		return;
+	}
+	if (player != minecraft->player && player->containerMenu)
+		static_cast<ServerPlayer*>(player)->closeContainer();
 
 	int x = packet->x, y = packet->y, z = packet->z;
-	if (!isValidBlockCoordServer(x, y, z)) return;
+	if (!isValidBlockCoordServer(x, y, z)) {
+		LOGW("[BLOCK-DROP] oob %s (%d,%d,%d)\n", player->name.c_str(), x, y, z);
+		return;
+	}
 
 	const bool isCreative = minecraft->isCreativeMode();
 	const float maxReach = isCreative ? 14.5f : 7.5f;
@@ -1218,6 +1230,10 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, RemoveBl
 
 	// code copied from GameMode.cpp
 	bool changed = level->setTile(x, y, z, 0);
+	if (oldTile == NULL || !changed) {
+		LOGW("[BLOCK-DROP] already-air %s (%d,%d,%d) oldId=%d\n", player->name.c_str(), x, y, z, oldId);
+		return;
+	}
 	if (oldTile != NULL && changed) {
 		level->playSound(x + 0.5f, y + 0.5f, z + 0.5f, oldTile->soundType->getBreakSound(), (oldTile->soundType->getVolume() + 1) / 2, oldTile->soundType->getPitch() * 0.8f);
 
@@ -1493,6 +1509,8 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, UseItemP
 		}
 		const bool isCreative = minecraft->isCreativeMode();
 		if (packet->face == 255) {
+			if (player != minecraft->player && player->containerMenu)
+				static_cast<ServerPlayer*>(player)->closeContainer();
 			if (packet->item.isNull()) return;
 			if (!sanitizePacketItemServer(packet->item, isCreative, level)) {
 				LOGW("[ANTICHEAT] UseItem(air) blocked item by %s\n", player->name.c_str());
@@ -1524,11 +1542,18 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, UseItemP
 					return;
 				}
 			}
+			if (player != minecraft->player && player->containerMenu) {
+				TileEntity* clickedTe = level->getTileEntity(x, y, z);
+				if (!clickedTe || !player->containerMenu->tileEntityDestroyedIsInvalid(clickedTe->runningId))
+					static_cast<ServerPlayer*>(player)->closeContainer();
+			}
 			if (t && t->use(level, x, y, z, player)) return;
 			if (packet->item.isNull()) return;
 
-			minecraft->gameMode->useItemOn(player, level, &packet->item, packet->x, packet->y, packet->z, packet->face,
-				Vec3(packet->clickX + packet->x, packet->clickY + packet->y, packet->clickZ + packet->z));
+			if (!minecraft->gameMode->useItemOn(player, level, &packet->item, packet->x, packet->y, packet->z, packet->face,
+				Vec3(packet->clickX + packet->x, packet->clickY + packet->y, packet->clickZ + packet->z))) {
+				sendAdjacentTileSyncServer(level, x, y, z, packet->face);
+			}
 		}
 	}
 }
@@ -1731,9 +1756,12 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, Containe
 	Player* p = findPlayer(level, &source);
 	if (!p) return;
 
-	if (p != minecraft->player) {
-		if (p->containerMenu && p->containerMenu->containerId == packet->containerId)
+	if (p != minecraft->player && p->containerMenu) {
+		if (p->containerMenu->containerId == packet->containerId || packet->containerId == (unsigned char)-1) {
 			static_cast<ServerPlayer*>(p)->doCloseContainer();
+		} else {
+			LOGW("ContainerClose id mismatch for %s: server=%d packet=%d\n", p->name.c_str(), (int)p->containerMenu->containerId, (int)packet->containerId);
+		}
 	}
 }
 

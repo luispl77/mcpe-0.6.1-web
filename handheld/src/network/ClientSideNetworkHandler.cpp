@@ -956,16 +956,22 @@ void ClientSideNetworkHandler::handle(const RakNet::RakNetGUID& source, Containe
 	if (packet->type == ContainerType::FURNACE) {
 		FurnaceTileEntity* te = new FurnaceTileEntity();
 		te->clientSideOnly = true;
+		minecraft->player->pendingContainerId = packet->containerId;
 		minecraft->player->openFurnace(te);
-		if (minecraft->player->containerMenu)
+		if (minecraft->player->containerMenu) {
 			minecraft->player->containerMenu->containerId = packet->containerId;
+			minecraft->player->pendingContainerId = -1;
+		}
 	}
 	if (packet->type == ContainerType::CONTAINER) {
 		ChestTileEntity* te = new ChestTileEntity();
 		te->clientSideOnly = true;
+		minecraft->player->pendingContainerId = packet->containerId;
 		minecraft->player->openContainer(te);
-		if (minecraft->player->containerMenu)
+		if (minecraft->player->containerMenu) {
 			minecraft->player->containerMenu->containerId = packet->containerId;
+			minecraft->player->pendingContainerId = -1;
+		}
 	}
 }
 

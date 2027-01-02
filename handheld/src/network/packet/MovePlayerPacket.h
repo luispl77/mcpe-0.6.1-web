@@ -12,6 +12,9 @@ public:
 
 	MovePlayerPacket()
 	{
+		priority = HIGH_PRIORITY;
+		reliability = UNRELIABLE_SEQUENCED;
+		orderingChannel = 2;
 	}
 
 	MovePlayerPacket(int entityId, float x, float y, float z, float xRot, float yRot)
@@ -21,7 +24,11 @@ public:
 		z(z),
 		xRot(xRot),
 		yRot(yRot)
-	{}
+	{
+		priority = HIGH_PRIORITY;
+		reliability = UNRELIABLE_SEQUENCED;
+		orderingChannel = 2;
+	}
 
 	void write(RakNet::BitStream* bitStream)
 	{

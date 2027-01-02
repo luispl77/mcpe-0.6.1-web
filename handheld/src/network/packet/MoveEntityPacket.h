@@ -8,7 +8,11 @@ class MoveEntityPacket: public Packet
 public:
 	MoveEntityPacket()
 	:	hasRot(false)
-	{}
+	{
+		priority = MEDIUM_PRIORITY;
+		reliability = UNRELIABLE_SEQUENCED;
+		orderingChannel = 1;
+	}
 
 	// PACKET_MOVEENTITY is unknown and undefined (and not used)
 	void write(RakNet::BitStream* bitStream) {

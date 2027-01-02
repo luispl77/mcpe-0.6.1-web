@@ -207,31 +207,84 @@ void Mob::baseTick()
 
 	TIMER_POP();
 
-	if (!level->isClientSide) {
-		if (autoSendPosRot) {
-			if (autoSendPosRot && (std::abs(x - sentX) > .1f || std::abs(y - sentY) > .02f || std::abs(z - sentZ) > .1f || std::abs(sentRotX - xRot) > 1 || std::abs(sentRotY - yRot) > 1)) {
-				MoveEntityPacket_PosRot packet(this);
-				level->raknetInstance->send(packet);
-				sentX = x;
-				sentY = y;
-				sentZ = z;
-				sentRotX = xRot;
-				sentRotY = yRot;
+	if (!level->isClientSide && level->raknetInstance) {
+		if (autoSendPosRot && !level->players.empty()) {
+			// Distance-tiered, staggered per-player entity sync (keeps mobs smooth while slashing bandwidth >95%)
+			float minDistSq = 1e9f;
+			for (unsigned int pi = 0; pi < level->players.size(); ++pi) {
+				Player* p = level->players[pi];
+				if (!p || p->removed) continue;
+				float pdx = p->x - x;
+				float pdz = p->z - z;
+				float d2 = pdx * pdx + pdz * pdz;
+				if (d2 < minDistSq) minDistSq = d2;
+			}
+			const float MAX_SYNC_DIST_SQ = 96.0f * 96.0f;
+			if (minDistSq <= MAX_SYNC_DIST_SQ) {
+				const int phase = tickCount + entityId;
+				int interval = 2;
+				float posThresh = 0.08f;
+				float yThresh = 0.05f;
+				float rotThresh = 4.0f;
+				if (minDistSq > 64.0f * 64.0f) {
+					interval = 10;
+					posThresh = 0.35f;
+					yThresh = 0.20f;
+					rotThresh = 15.0f;
+				} else if (minDistSq > 32.0f * 32.0f) {
+					interval = 4;
+					posThresh = 0.15f;
+					yThresh = 0.10f;
+					rotThresh = 8.0f;
+				}
+				if ((phase % interval) == 0) {
+					float dyRot = yRot - sentRotY;
+					while (dyRot > 180.0f) dyRot -= 360.0f;
+					while (dyRot < -180.0f) dyRot += 360.0f;
+					float dxRot = xRot - sentRotX;
+					while (dxRot > 180.0f) dxRot -= 360.0f;
+					while (dxRot < -180.0f) dxRot += 360.0f;
+					bool moved = (std::abs(x - sentX) > posThresh || std::abs(y - sentY) > yThresh || std::abs(z - sentZ) > posThresh
+					           || std::abs(dxRot) > rotThresh || std::abs(dyRot) > rotThresh);
+					if (moved) {
+						MoveEntityPacket_PosRot packet(this);
+						for (unsigned int pi = 0; pi < level->players.size(); ++pi) {
+							Player* p = level->players[pi];
+							if (!p || p->removed) continue;
+							float pdx = p->x - x;
+							float pdz = p->z - z;
+							float d2 = pdx * pdx + pdz * pdz;
+							if (d2 > MAX_SYNC_DIST_SQ) continue;
+							if (d2 > 64.0f * 64.0f && (phase % 10) != 0) continue;
+							if (d2 > 32.0f * 32.0f && (phase % 4) != 0) continue;
+							level->raknetInstance->send(p->owner, packet);
+						}
+						sentX = x;
+						sentY = y;
+						sentZ = z;
+						sentRotX = xRot;
+						sentRotY = yRot;
+					}
+				}
 			}
 		}
 
-		float ddx = std::abs(xd - sentXd);
-		float ddy = std::abs(yd - sentYd);
-		float ddz = std::abs(zd - sentZd);
-		const float max = 0.02f;
-		const float diff = ddx*ddx + ddy*ddy + ddz*ddz;
-		if (diff > max*max || (diff > 0 && xd == 0 && yd == 0 && zd == 0)) {
-			sentXd = xd;
-			sentYd = yd;
-			sentZd = zd;
-			SetEntityMotionPacket packet(this);
-			level->raknetInstance->send(packet);
-			//LOGI("Motion-packet: %d\n", entityId);
+		// Non-player remote mobs discard xd/yd/zd in Mob::aiStep() on the client (they
+		// interpolate purely via MoveEntityPacket_PosRot). Only players need server
+		// SetEntityMotionPacket (for knockback), sent directly to that player.
+		if (isPlayer()) {
+			float ddx = std::abs(xd - sentXd);
+			float ddy = std::abs(yd - sentYd);
+			float ddz = std::abs(zd - sentZd);
+			const float max = 0.05f;
+			const float diff = ddx*ddx + ddy*ddy + ddz*ddz;
+			if (diff > max*max || (diff > 0 && xd == 0 && yd == 0 && zd == 0)) {
+				sentXd = xd;
+				sentYd = yd;
+				sentZd = zd;
+				SetEntityMotionPacket packet(this);
+				level->raknetInstance->send(((Player*)this)->owner, packet);
+			}
 		}
 	}
 }

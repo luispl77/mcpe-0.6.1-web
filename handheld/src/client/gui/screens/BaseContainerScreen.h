@@ -8,7 +8,7 @@
 #include "../../Minecraft.h"
 #include "../../player/LocalPlayer.h"
 
-class BaseContainerMenu;
+#include "../../../world/inventory/BaseContainerMenu.h"
 
 class BaseContainerScreen: public Screen
 {
@@ -21,7 +21,18 @@ public:
 
 	virtual void init() {
         super::init();
+        if (menu && minecraft->player->pendingContainerId >= 0) {
+            menu->containerId = minecraft->player->pendingContainerId;
+            minecraft->player->pendingContainerId = -1;
+        }
         minecraft->player->containerMenu = menu;
+    }
+
+	virtual void removed() {
+        super::removed();
+        if (minecraft && minecraft->player && minecraft->player->containerMenu == menu) {
+            minecraft->player->closeContainer();
+        }
     }
 
 	virtual void tick() {

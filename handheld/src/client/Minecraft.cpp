@@ -840,6 +840,11 @@ void Minecraft::tick(int nTick, int maxTick) {
 		screenMutex = true;
 		screen->tick();
 		screenMutex = false;
+		if (hasScheduledScreen) {
+			setScreen(scheduledScreen);
+			scheduledScreen = NULL;
+			hasScheduledScreen = false;
+		}
 	}
 
 	// @note: fix to keep "isPressed" and "isReleased" as long as necessary.

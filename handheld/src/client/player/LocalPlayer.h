@@ -108,6 +108,8 @@ private:
 	int spawnWaitTicks;
 
 	int armorTypeHash;
+public:
+	int pendingContainerId;
 };
 
 #endif /*NET_MINECRAFT_CLIENT_PLAYER__LocalPlayer_H__*/

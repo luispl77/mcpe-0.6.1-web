@@ -612,12 +612,12 @@ void WebRakNetInstance::send(Packet& packet)
 	if (_isServer)
 	{
 		// broadcast to all connected clients
-		_peer->Send(&bitStream, packet.priority, packet.reliability, 0, RakNet::UNASSIGNED_SYSTEM_ADDRESS, true);
+		_peer->Send(&bitStream, packet.priority, packet.reliability, packet.orderingChannel, RakNet::UNASSIGNED_SYSTEM_ADDRESS, true);
 	}
 	else
 	{
 		// send to server
-		_peer->Send(&bitStream, packet.priority, packet.reliability, 0, _serverGuid, false);
+		_peer->Send(&bitStream, packet.priority, packet.reliability, packet.orderingChannel, _serverGuid, false);
 	}
 }
 
@@ -625,7 +625,7 @@ void WebRakNetInstance::send(const RakNet::RakNetGUID& guid, Packet& packet)
 {
 	RakNet::BitStream bitStream;
 	packet.write(&bitStream);
-	_peer->Send(&bitStream, packet.priority, packet.reliability, 0, guid, false);
+	_peer->Send(&bitStream, packet.priority, packet.reliability, packet.orderingChannel, guid, false);
 }
 
 void WebRakNetInstance::send(Packet* packet)

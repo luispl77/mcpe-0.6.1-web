@@ -6,7 +6,8 @@
 
 Packet::Packet()
 :	priority(IMMEDIATE_PRIORITY),
-	reliability(RELIABLE_ORDERED)
+	reliability(RELIABLE_ORDERED),
+	orderingChannel(0)
 {}
 
 Packet* MinecraftPackets::createPacket(int id)
