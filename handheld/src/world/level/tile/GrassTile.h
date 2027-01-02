@@ -24,6 +24,7 @@ public:
 
     void tick(Level* level, int x, int y, int z, Random* random);
     int getResource(int data, Random* random);
+    void playerDestroy(Level* level, Player* player, int x, int y, int z, int data);
 };
 
 #endif /*NET_MINECRAFT_WORLD_LEVEL_TILE__GrassTile_H__*/

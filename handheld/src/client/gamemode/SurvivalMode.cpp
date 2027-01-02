@@ -7,6 +7,7 @@
 #endif
 #include "../../world/level/Level.h"
 #include "../../world/entity/player/Abilities.h"
+#include "../../world/item/ShearsItem.h"
 #ifndef STANDALONE_SERVER
 #include "../../world/entity/item/ItemEntity.h"
 #include "../../world/level/tile/LeafTile.h"
@@ -67,13 +68,7 @@ bool SurvivalMode::destroyBlock( int x, int y, int z, int face ) {
 	bool couldDestroy = minecraft->player->canDestroy(Tile::tiles[t]);
 
 	ItemInstance* item = minecraft->player->inventory->getSelected();
-	if (item != NULL) {
-		item->mineBlock(t, x, y, z);
-		if (item->count == 0) {
-			//item->snap(minecraft->player);
-			minecraft->player->inventory->clearSlot(minecraft->player->inventory->selected);
-		}
-	}
+	const bool heldShears = (item != NULL && item->id == Item::shears->id);
 	if (changed && couldDestroy) {
 		ItemInstance instance(t, 1, data);
 		Tile::tiles[t]->playerDestroy(minecraft->level, minecraft->player, x, y, z, data);
@@ -93,7 +88,7 @@ bool SurvivalMode::destroyBlock( int x, int y, int z, int face ) {
 			             tile == (Tile*)Tile::fire ||
 			             tile == Tile::sign || tile == Tile::wallSign || tile == Tile::torch);
 			if (!skip) {
-				int dropId = tile->getResource(data, &minecraft->level->random);
+				int dropId = (tile == Tile::grass && heldShears) ? Tile::grass->id : tile->getResource(data, &minecraft->level->random);
 				int dropCount = tile->getResourceCount(&minecraft->level->random);
 				if (dropId > 0 && dropCount == 1) {
 					static int nextPredId = -100000;
@@ -110,6 +105,13 @@ bool SurvivalMode::destroyBlock( int x, int y, int z, int face ) {
 			}
 		}
 #endif
+	}
+	if (item != NULL) {
+		item->mineBlock(t, x, y, z);
+		if (item->count == 0) {
+			//item->snap(minecraft->player);
+			minecraft->player->inventory->clearSlot(minecraft->player->inventory->selected);
+		}
 	}
 	return changed;
 }

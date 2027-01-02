@@ -17,7 +17,7 @@ const MobCategory MobCategory::monster(
 const MobCategory MobCategory::creature(
     MobTypes::BaseCreature,
     10,
-	32,
+	64,
     true);
 
     //

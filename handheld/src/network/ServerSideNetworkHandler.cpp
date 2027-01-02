@@ -1075,7 +1075,6 @@ static bool isAllowedItemForModeServer(int id, bool isCreative, const Level* lev
 
 	// Survival-unobtainable tiles/items in MCPE 0.6.1
 	switch (id) {
-	case 2:   // Tile::grass (no Silk Touch)
 	case 8:   // Tile::water
 	case 9:   // Tile::calmWater
 	case 10:  // Tile::lava

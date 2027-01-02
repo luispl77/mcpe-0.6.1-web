@@ -1,6 +1,9 @@
 #include "GrassTile.h"
 #include "../material/Material.h"
 #include "../../entity/item/ItemEntity.h"
+#include "../../entity/player/Player.h"
+#include "../../item/Item.h"
+#include "../../item/ShearsItem.h"
 
 GrassTile::GrassTile(int id)
 :	super(id, Material::dirt)
@@ -51,4 +54,12 @@ void GrassTile::tick( Level* level, int x, int y, int z, Random* random ) {
 
 int GrassTile::getResource( int data, Random* random ) {
 	return Tile::dirt->getResource(0, random);
+}
+
+void GrassTile::playerDestroy( Level* level, Player* player, int x, int y, int z, int data ) {
+	if (!level->isClientSide && player != NULL && player->getSelectedItem() != NULL && player->getSelectedItem()->id == Item::shears->id) {
+		popResource(level, x, y, z, ItemInstance(Tile::grass->id, 1, 0));
+		return;
+	}
+	super::playerDestroy(level, player, x, y, z, data);
 }

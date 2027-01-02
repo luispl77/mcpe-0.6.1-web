@@ -22,7 +22,7 @@ public:
 
     /*@Override*/
     bool mineBlock(ItemInstance* itemInstance, int tile, int x, int y, int z/*, Mob* owner*/) {
-        if (tile == ((Tile*)Tile::leaves)->id || tile == Tile::web->id /*|| tile == Tile::tallgrass->id || tile == Tile::vine->id*/) {
+        if (tile == ((Tile*)Tile::leaves)->id || tile == Tile::web->id || tile == Tile::grass->id /*|| tile == Tile::tallgrass->id || tile == Tile::vine->id*/) {
             itemInstance->hurt(1);//, owner);
             return true;
         }
@@ -39,7 +39,7 @@ public:
         if (tile->id == Tile::web->id || tile->id == ((Tile*)Tile::leaves)->id) {
             return 15;
         }
-        if (tile->id == Tile::cloth->id) {
+        if (tile->id == Tile::cloth->id || tile->id == Tile::grass->id) {
             return 5;
         }
         return super::getDestroySpeed(itemInstance, tile);

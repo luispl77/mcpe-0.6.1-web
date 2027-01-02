@@ -5,6 +5,7 @@
 #include "Level.h"
 #include "biome/Biome.h"
 #include "material/Material.h"
+#include "tile/Tile.h"
 #include "../entity/EntityTypes.h"
 #include "../entity/MobFactory.h"
 #include "../entity/MobCategory.h"
@@ -34,29 +35,38 @@ int MobSpawner::tick(Level* level, bool spawnEnemies, bool spawnFriendlies) {
     }
 
     chunksToPoll.clear();
-	// Add all chunks as a quick-and-dirty test
-	// (The code above is the same as in the java version)
-	// This code goes over the whole map one "row" at a time
-
-	if (spawnFriendlies) {
+	// Poll active chunks around all online players within 80 blocks (r = 5).
+	const int r = 5;
+	for (unsigned int pi = 0; pi < level->players.size(); ++pi) {
+		Player* p = level->players[pi];
+		if (!p || p->removed) continue;
+		int xx = Mth::floor(p->x / 16);
+		int zz = Mth::floor(p->z / 16);
+		for (int x = -r; x <= r; x++)
+		for (int z = -r; z <= r; z++) {
+			const int cx = xx + x;
+			const int cz = zz + z;
+			if (cx >= 0 && cx < 16 && cz >= 0 && cz < 16)
+				chunksToPoll.insert(std::make_pair(ChunkPos(cx, cz), false));
+		}
+	}
+	// If no players are online, fall back to all 256 chunks for friendly spawns.
+	if (chunksToPoll.empty() && spawnFriendlies) {
 		for (int i = 0; i < 256; ++i)
 			chunksToPoll.insert(std::make_pair(ChunkPos(i>>4, i&15), false));
-	} else {
-		// Poll active chunks around all online players within despawn range (80 blocks).
-		const int r = 5;
-		for (unsigned int pi = 0; pi < level->players.size(); ++pi) {
-			Player* p = level->players[pi];
-			if (!p || p->removed) continue;
-			int xx = Mth::floor(p->x / 16);
-			int zz = Mth::floor(p->z / 16);
-			for (int x = -r; x <= r; x++)
-			for (int z = -r; z <= r; z++) {
-				const int cx = xx + x;
-				const int cz = zz + z;
-				if (cx >= 0 && cx < 16 && cz >= 0 && cz < 16)
-					chunksToPoll.insert(std::make_pair(ChunkPos(cx, cz), false));
-			}
-		}
+	}
+
+	std::vector<std::pair<int, int> > pollChunks;
+	pollChunks.reserve(chunksToPoll.size());
+	for (std::map<ChunkPos, bool>::iterator it = chunksToPoll.begin(); it != chunksToPoll.end(); ++it) {
+		pollChunks.push_back(std::make_pair(it->first.x, it->first.z));
+	}
+	// Shuffle chunk order so west-edge chunks (x=0..48) don't monopolize the mob cap.
+	for (int k = (int)pollChunks.size() - 1; k > 0; --k) {
+		int j = level->random.nextInt(k + 1);
+		std::pair<int, int> tmp = pollChunks[k];
+		pollChunks[k] = pollChunks[j];
+		pollChunks[j] = tmp;
 	}
 
     int count = 0;
@@ -67,19 +77,31 @@ int MobSpawner::tick(Level* level, bool spawnEnemies, bool spawnFriendlies) {
 
         if ((mobCategory.isFriendly() && !spawnFriendlies) || (!mobCategory.isFriendly() && !spawnEnemies))
             continue;
+        if (mobCategory.isFriendly() && !level->isDay())
+            continue;
 
 		int numMobs = level->countInstanceOfBaseType(mobCategory.getBaseClassId());
 		if (numMobs >= mobCategory.getMaxInstancesPerLevel())
 		    continue;
+		int spawnedInCategory = 0;
 		//LOGI("NumMobs: %d of Category: %d\n", numMobs, mobCategory.getBaseClassId());
-		for(std::map<ChunkPos, bool>::iterator it = chunksToPoll.begin(); it != chunksToPoll.end(); ++it) {
+		for (unsigned int ci = 0; ci < pollChunks.size(); ++ci) {
 			if (numMobs >= mobCategory.getMaxInstancesPerLevel())
 			    break;
-			const ChunkPos& cp = it->first;
-            TilePos start = getRandomPosWithin(level, cp.x * 16, cp.z * 16);
-            int xStart = start.x;
-            int yStart = start.y;
-            int zStart = start.z;
+			const ChunkPos cp(pollChunks[ci].first, pollChunks[ci].second);
+            int xStart, yStart, zStart;
+            if (mobCategory.isFriendly()) {
+                xStart = cp.x * 16 + level->random.nextInt(16);
+                zStart = cp.z * 16 + level->random.nextInt(16);
+                yStart = level->getTopSolidBlock(xStart, zStart);
+                if (yStart < 1 || yStart >= Level::DEPTH - 1) continue;
+                if (level->getTile(xStart, yStart - 1, zStart) != Tile::grass->id) continue;
+            } else {
+                TilePos start = getRandomPosWithin(level, cp.x * 16, cp.z * 16);
+                xStart = start.x;
+                yStart = start.y;
+                zStart = start.z;
+            }
 
 			if (level->isSolidBlockingTile(xStart, yStart, zStart)) continue;
 
@@ -102,9 +124,15 @@ int MobSpawner::tick(Level* level, bool spawnEnemies, bool spawnFriendlies) {
 						break;
 
 					x += level->random.nextInt(ss) - level->random.nextInt(ss);
-                    y += level->random.nextInt(1) - level->random.nextInt(1);
                     z += level->random.nextInt(ss) - level->random.nextInt(ss);
-                    // int y = heightMap[x + z * w] + 1;
+                    if (mobCategory.isFriendly()) {
+                        if (x < 0 || x >= 256 || z < 0 || z >= 256) continue;
+                        y = level->getTopSolidBlock(x, z);
+                        if (y < 1 || y >= Level::DEPTH - 1) continue;
+                        if (level->getTile(x, y - 1, z) != Tile::grass->id) continue;
+                    } else {
+                        y += level->random.nextInt(1) - level->random.nextInt(1);
+                    }
 
                     if (isSpawnPositionOk(mobCategory, level, x, y, z)) {
                         float xx = (float)x + 0.5f;
@@ -112,7 +140,7 @@ int MobSpawner::tick(Level* level, bool spawnEnemies, bool spawnFriendlies) {
                         float zz = (float)z + 0.5f;
                         if (level->getNearestPlayer(xx, yy, zz, (float)MIN_SPAWN_DISTANCE) != NULL) {
                             continue;
-                        } else {
+                        } else if (!mobCategory.isFriendly()) {
                             float xd = xx - spawnPos.x;
                             float yd = yy - spawnPos.y;
                             float zd = zz - spawnPos.z;
@@ -130,12 +158,18 @@ int MobSpawner::tick(Level* level, bool spawnEnemies, bool spawnFriendlies) {
 							if (!currentMobType.isValid())
                                 break;
 
-							// Don't allow monster to spawn (much) more than their defined
+							// Don't allow mobs to spawn (much) more than their defined
 							// probability weight.
-							if (&mobCategory == &MobCategory::monster) {
+							if (&mobCategory == &MobCategory::monster && Biome::defaultTotalEnemyWeight > 0) {
 								int typeCount = level->countInstanceOfType(currentMobType.mobClassId);
 								int typeMax = (int)(1.5f * currentMobType.randomWeight * mobCategory.getMaxInstancesPerLevel()) / Biome::defaultTotalEnemyWeight;
 								//LOGI("Has %d (max %d) of type: %d\n", typeCount, typeMax, currentMobType.mobClassId);
+								if (typeCount >= typeMax)
+									break;
+							} else if (&mobCategory == &MobCategory::creature && Biome::defaultTotalFriendlyWeight > 0) {
+								int typeCount = level->countInstanceOfType(currentMobType.mobClassId);
+								int typeMax = (int)(1.5f * currentMobType.randomWeight * mobCategory.getMaxInstancesPerLevel()) / Biome::defaultTotalFriendlyWeight;
+								if (typeMax < 4) typeMax = 4;
 								if (typeCount >= typeMax)
 									break;
 							}
@@ -155,8 +189,10 @@ int MobSpawner::tick(Level* level, bool spawnEnemies, bool spawnFriendlies) {
 						if (addMob(level, mob, xx, yy, zz, level->random.nextFloat() * 360, 0, false)) {
 							++numMobs;
 							++currentCreatureCount;
+							++spawnedInCategory;
 							++count;
 							if (numMobs >= mobCategory.getMaxInstancesPerLevel()) goto categoryDone;
+							if (mobCategory.isFriendly() && spawnedInCategory >= 8) goto categoryDone;
 							if (++clusterSize >= mob->getMaxSpawnClusterSize()) goto chunkLoopNext;
 						}
 						else
@@ -265,7 +301,7 @@ void MobSpawner::finalizeMobSettings(Mob* mob, Level* level, float xx, float yy,
 		((Sheep*) mob)->setColor(Sheep::getSheepColor(&level->random));
 	}
 
-	makeBabyMob(mob, 0.5f);
+	makeBabyMob(mob, 0.1f);
 }
 
 /*static*/

@@ -189,7 +189,7 @@ void Level::tick() {
 			_mobSpawnTick = 0;
 			TIMER_PUSH("mobSpawner");
 			MobSpawner::tick(this,	_spawnEnemies && difficulty > Difficulty::PEACEFUL,
-									_spawnFriendlies && (levelData.getTime() % 400) < MobSpawnInterval);
+									_spawnFriendlies && isDay() && (levelData.getTime() % 100) < MobSpawnInterval);
 			TIMER_POP();
 		}
 	}
