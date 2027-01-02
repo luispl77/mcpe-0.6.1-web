@@ -275,8 +275,19 @@ void LocalPlayer::aiStep() {
 /*public*/
 void LocalPlayer::closeContainer() {
 	if (level->isClientSide) {
-		ContainerClosePacket packet(containerMenu->containerId);
-		minecraft->raknetInstance->send(packet);
+		if (!minecraft->isCreativeMode()) {
+			SendInventoryPacket report(this, false);
+			minecraft->raknetInstance->send(report);
+			sentInventory = report.items;
+			for (int i = 0; i < SendInventoryPacket::NumLinks; ++i)
+				sentInventoryLinks[i] = report.links[i];
+			sentInventorySelected = (int)report.selectedSlot;
+			sentInventoryDelay = 10;
+		}
+		if (containerMenu) {
+			ContainerClosePacket packet(containerMenu->containerId);
+			minecraft->raknetInstance->send(packet);
+		}
 	}
 	super::closeContainer();
     minecraft->setScreen(NULL);

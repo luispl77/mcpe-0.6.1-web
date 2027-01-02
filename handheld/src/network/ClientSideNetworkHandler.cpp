@@ -950,6 +950,8 @@ void ClientSideNetworkHandler::handle(const RakNet::RakNetGUID& source, Containe
 {
 	if (!level || !minecraft || !minecraft->player)
 		return;
+	if (minecraft->player->containerMenu && minecraft->player->containerMenu->containerId == packet->containerId)
+		return;
 
 	if (packet->type == ContainerType::FURNACE) {
 		FurnaceTileEntity* te = new FurnaceTileEntity();
@@ -969,7 +971,8 @@ void ClientSideNetworkHandler::handle(const RakNet::RakNetGUID& source, Containe
 
 void ClientSideNetworkHandler::handle(const RakNet::RakNetGUID& source, ContainerClosePacket* packet)
 {
-	if (minecraft && minecraft->player && minecraft->player->containerMenu)
+	if (minecraft && minecraft->player && minecraft->player->containerMenu
+	    && minecraft->player->containerMenu->containerId == packet->containerId)
 		minecraft->player->closeContainer();
 }
 

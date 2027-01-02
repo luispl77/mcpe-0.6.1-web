@@ -1732,8 +1732,10 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, Containe
 	Player* p = findPlayer(level, &source);
 	if (!p) return;
 
-	if (p != minecraft->player)
-		static_cast<ServerPlayer*>(p)->doCloseContainer();
+	if (p != minecraft->player) {
+		if (p->containerMenu && p->containerMenu->containerId == packet->containerId)
+			static_cast<ServerPlayer*>(p)->doCloseContainer();
+	}
 }
 
 void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, ContainerSetSlotPacket* packet) {
@@ -1771,6 +1773,15 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, Containe
 	if (ContainerType::FURNACE == p->containerMenu->containerType
 		|| ContainerType::CONTAINER == p->containerMenu->containerType) {
 		p->containerMenu->setSlot(packet->slot, &item);
+		// Sync lastSlots for this sender so broadcastChanges() does not echo stale
+		// intermediate counts back over rapid client clicks and refill emptied slots.
+		BaseContainerMenu::ItemList cur = p->containerMenu->getItems();
+		if (packet->slot >= 0 && packet->slot < (int)cur.size()) {
+			if (p->containerMenu->lastSlots.size() != cur.size())
+				p->containerMenu->lastSlots = cur;
+			else
+				p->containerMenu->lastSlots[packet->slot] = cur[packet->slot];
+		}
 	}
 }
 

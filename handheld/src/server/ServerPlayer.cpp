@@ -88,8 +88,22 @@ void ServerPlayer::tick() {
 		useItemDuration--;
 
 	//LOGI("Server:tick. Cmenu: %p\n", containerMenu);
-	if (containerMenu)
-		containerMenu->broadcastChanges();
+	if (containerMenu) {
+		bool valid = true;
+		if (containerMenu->containerType == ContainerType::CONTAINER) {
+			ContainerMenu* cm = (ContainerMenu*)containerMenu;
+			ChestTileEntity* ce = (ChestTileEntity*)cm->container;
+			if (!ce || !ce->stillValid(this)) valid = false;
+		} else if (containerMenu->containerType == ContainerType::FURNACE) {
+			FurnaceMenu* fm = (FurnaceMenu*)containerMenu;
+			if (!fm->furnace || !fm->furnace->stillValid(this)) valid = false;
+		}
+		if (!valid) {
+			closeContainer();
+		} else {
+			containerMenu->broadcastChanges();
+		}
+	}
 
 	if (health != _sentHealth) {
 		_sentHealth = health;
@@ -99,6 +113,8 @@ void ServerPlayer::tick() {
 }
 
 void ServerPlayer::die(Entity* source) {
+	if (containerMenu)
+		closeContainer();
 	super::die(source);
 
 	if (!_mc || !_mc->netCallback || !level || level->isClientSide)
@@ -170,6 +186,24 @@ void ServerPlayer::hurtArmor(int dmg) {
 }
 
 void ServerPlayer::openContainer( ChestTileEntity* container) {
+	if (!container || !container->stillValid(this)) return;
+	// Ignore rapid double-click / duplicate open on the same chest while already open
+	if (containerMenu && containerMenu->containerType == ContainerType::CONTAINER
+	    && containerMenu->tileEntityDestroyedIsInvalid(container->runningId)) {
+		return;
+	}
+	// Prevent two-player simultaneous chest access (client-authoritative slot sync dupe)
+	if (level) {
+		for (unsigned int i = 0; i < level->players.size(); ++i) {
+			Player* other = level->players[i];
+			if (!other || other == this || other->removed || !other->containerMenu) continue;
+			if (other->containerMenu->containerType == ContainerType::CONTAINER
+			    && other->containerMenu->tileEntityDestroyedIsInvalid(container->runningId)) {
+				displayClientMessage("Chest is already in use");
+				return;
+			}
+		}
+	}
 	LOGI("Client is opening a container\n");
 	nextContainerCounter();
 	ContainerOpenPacket packet(_containerCounter, ContainerType::CONTAINER, container->getName(), container->getContainerSize());
@@ -178,6 +212,22 @@ void ServerPlayer::openContainer( ChestTileEntity* container) {
 }
 
 void ServerPlayer::openFurnace( FurnaceTileEntity* furnace ) {
+	if (!furnace || !furnace->stillValid(this)) return;
+	if (containerMenu && containerMenu->containerType == ContainerType::FURNACE
+	    && containerMenu->tileEntityDestroyedIsInvalid(furnace->runningId)) {
+		return;
+	}
+	if (level) {
+		for (unsigned int i = 0; i < level->players.size(); ++i) {
+			Player* other = level->players[i];
+			if (!other || other == this || other->removed || !other->containerMenu) continue;
+			if (other->containerMenu->containerType == ContainerType::FURNACE
+			    && other->containerMenu->tileEntityDestroyedIsInvalid(furnace->runningId)) {
+				displayClientMessage("Furnace is already in use");
+				return;
+			}
+		}
+	}
 	LOGI("Client is opening a furnace\n");
 	nextContainerCounter();
 	ContainerOpenPacket packet(_containerCounter, ContainerType::FURNACE, furnace->getName(), furnace->getContainerSize());
@@ -186,6 +236,7 @@ void ServerPlayer::openFurnace( FurnaceTileEntity* furnace ) {
 }
 
 void ServerPlayer::closeContainer() {
+	if (!containerMenu) return;
 	LOGI("Client is closing a container\n");
 	ContainerClosePacket packet(containerMenu->containerId);
 	_mc->raknetInstance->send(owner, packet);
@@ -227,7 +278,7 @@ void ServerPlayer::refreshContainer( BaseContainerMenu* menu, const std::vector<
 
 void ServerPlayer::nextContainerCounter() {
 	if (++_containerCounter >= 100)
-		_containerCounter = 0;
+		_containerCounter = 1;
 }
 
 void ServerPlayer::setContainerMenu( BaseContainerMenu* menu ) {

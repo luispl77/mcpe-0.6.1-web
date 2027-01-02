@@ -30,6 +30,12 @@ public:
 			minecraft->player->closeContainer();
 	}
 
+	virtual ~BaseContainerScreen() {
+		if (minecraft && minecraft->player && minecraft->player->containerMenu == menu) {
+			minecraft->player->containerMenu = NULL;
+		}
+	}
+
 	virtual void keyPressed( int eventKey )
 	{
 		if (eventKey == Keyboard::KEY_ESCAPE) {
@@ -37,6 +43,13 @@ public:
 		} else {
 			super::keyPressed(eventKey);
 		}
+	}
+
+	virtual bool handleBackEvent(bool isDown) {
+		if (!isDown && minecraft && minecraft->player) {
+			minecraft->player->closeContainer();
+		}
+		return true;
 	}
 
 	virtual bool closeOnPlayerHurt() {

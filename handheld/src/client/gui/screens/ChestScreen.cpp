@@ -230,6 +230,8 @@ void ChestScreen::handleRenderPane(Touch::InventoryPane* pane, Tesselator& t, in
 				percent = (int)Mth::clamp(100.0f * share, 0.0f, 100.0f);
 				if (percent >= 100) {
 					addItem(pane, id);
+					percent = -1;
+					heldMs = -1;
 				}
 			}
 		}
@@ -254,6 +256,7 @@ void ChestScreen::render(int xm, int ym, float a) {
 	super::render(xm, ym, a);
 
 	heldMs = -1;
+	percent = -1;
 
 	handleRenderPane(inventoryPane, t, xm, ym, a);
 	handleRenderPane(chestPane, t, xm, ym, a);
@@ -362,8 +365,8 @@ bool ChestScreen::handleAddItem(FillingContainer* from, FillingContainer* to, in
 			}
 		}
 
-		// Send to server, needs a bit special handling
-		if (fromChest) {
+		// Send to server only when an item actually moved
+		if (added && fromChest) {
 			ItemInstance ins(item->count <= 0? ItemInstance() : *item);
 			ContainerSetSlotPacket p(menu->containerId, slotIndex, ins);
 			minecraft->raknetInstance->send(p);
