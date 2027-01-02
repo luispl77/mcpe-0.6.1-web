@@ -107,7 +107,10 @@ void Gui::render(float a, bool mouseFree, int xMouse, int yMouse) {
 		glEnable(GL_DEPTH_TEST);
 	}
 
-	renderToolBar(a, ySlot, screenWidth);
+	bool isInBed = (minecraft->screen != NULL && minecraft->screen->isInBedScreen());
+	if (!isInBed) {
+		renderToolBar(a, ySlot, screenWidth);
+	}
 
 
 	//font->drawShadow(APP_NAME, 2, 2, 0xffffffff);
@@ -387,8 +390,8 @@ bool Gui::hitPlayerBadge(int screenPxX, int screenPxY) const {
 void Gui::renderPlayerCountAndList(const int screenWidth, const int screenHeight, Font* font) {
 	if (!minecraft || !minecraft->level || !font)
 		return;
-	// Don't draw over full-screen menus (only HUD + ChatScreen)
-	if (minecraft->screen && !minecraft->screen->isChatScreen())
+	// Don't draw over full-screen menus (only HUD + ChatScreen + InBedScreen)
+	if (minecraft->screen && !minecraft->screen->isChatScreen() && !minecraft->screen->isInBedScreen())
 		return;
 
 	std::vector<std::string> names;
@@ -911,7 +914,8 @@ void Gui::renderChatMessages( const int screenHeight, unsigned int max, bool isC
 		? minecraft->player->name : std::string();
 
 	if (!isChatting) {
-		int baseY = screenHeight - 44;
+		bool isInBed = (minecraft->screen != NULL && minecraft->screen->isInBedScreen());
+		int baseY = isInBed ? (screenHeight - 54) : (screenHeight - 44);
 		for (unsigned int i = 0; i < guiMessages.size() && i < max; i++) {
 			if (guiMessages.at(i).ticks < 20 * 10) {
 				float t = guiMessages.at(i).ticks / (20 * 10.0f);

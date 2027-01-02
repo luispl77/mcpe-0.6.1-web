@@ -39,6 +39,34 @@ ServerPlayer::~ServerPlayer() {
 	setContainerMenu(NULL);
 }
 
+int ServerPlayer::startSleepInBed(int x, int y, int z) {
+	bool wasSleeping = isSleeping();
+	int res = super::startSleepInBed(x, y, z);
+	if (!wasSleeping && res == BedSleepingResult::OK && _mc && _mc->netCallback && level && !level->isClientSide) {
+		int sleeping = 0;
+		int total = 0;
+		bool inLevel = false;
+		for (unsigned int i = 0; i < level->players.size(); ++i) {
+			Player* p = level->players[i];
+			if (!p || p->removed) continue;
+			if (p == this) inLevel = true;
+			++total;
+			if (p->isSleeping()) ++sleeping;
+		}
+		if (inLevel) {
+			std::string pname = name.empty() ? std::string("Player") : name;
+			char buf[128];
+			if (total > 1) {
+				snprintf(buf, sizeof(buf), "%s is sleeping in a bed (%d/%d)", pname.c_str(), sleeping, total);
+			} else {
+				snprintf(buf, sizeof(buf), "%s is sleeping in a bed", pname.c_str());
+			}
+			((ServerSideNetworkHandler*)_mc->netCallback)->displayGameMessage(std::string(buf));
+		}
+	}
+	return res;
+}
+
 void ServerPlayer::stopSleepInBed(bool forcefulWakeUp, bool updateLevelList, bool saveRespawnPoint) {
 	if(isSleeping()) {
 		AnimatePacket packet(AnimatePacket::WAKE_UP, this);

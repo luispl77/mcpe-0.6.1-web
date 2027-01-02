@@ -41,6 +41,7 @@ public:
 	void slotChanged(BaseContainerMenu* menu, int slot, const ItemInstance& item, bool isResultSlot);
 	void refreshContainer(BaseContainerMenu* menu, const std::vector<ItemInstance>& items);
 
+	virtual int startSleepInBed(int x, int y, int z);
 	virtual void stopSleepInBed(bool forcefulWakeUp, bool updateLevelList, bool saveRespawnPoint);
 
 	void completeUsingItem();

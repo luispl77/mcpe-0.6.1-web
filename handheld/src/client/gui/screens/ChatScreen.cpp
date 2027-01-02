@@ -1,4 +1,5 @@
 #include "ChatScreen.h"
+#include "InBedScreen.h"
 #include "../Gui.h"
 #include "../Font.h"
 #include "../../Minecraft.h"
@@ -395,7 +396,11 @@ void ChatScreen::closeChat()
 {
 	if (minecraft) minecraft->gui.resetChatScroll();
 	tInput.loseFocus(minecraft);
-	minecraft->setScreen(NULL);
+	if (minecraft && minecraft->player && minecraft->player->isSleeping()) {
+		minecraft->setScreen(new InBedScreen());
+	} else if (minecraft) {
+		minecraft->setScreen(NULL);
+	}
 }
 
 void ChatScreen::submitMessage()

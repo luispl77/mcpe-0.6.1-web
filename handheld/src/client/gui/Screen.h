@@ -45,6 +45,7 @@ public:
 
     virtual bool isPauseScreen();
     virtual bool isChatScreen() { return false; }
+    virtual bool isInBedScreen() { return false; }
     virtual bool isCompactKeyboardScreen() { return isChatScreen(); }
     virtual bool isEditingSign(const void* s) const { return false; }
 	virtual bool isErrorScreen();

@@ -547,7 +547,8 @@ void LocalPlayer::stopSleepInBed( bool forcefulWakeUp, bool updateLevelList, boo
 		minecraft->raknetInstance->send(packet);
 	}
 #ifndef STANDALONE_SERVER
-	minecraft->setScreen(NULL);
+	if (!minecraft->screen || minecraft->screen->isInBedScreen())
+		minecraft->setScreen(NULL);
 #endif
 	super::stopSleepInBed(forcefulWakeUp, updateLevelList, saveRespawnPoint);
 }
