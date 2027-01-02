@@ -31,6 +31,7 @@ private:
 
 	Button* bContinue;
 	Button* bOptions;
+	Button* bScreenshot;
 	Button* bQuit;
 	Button* bQuitAndSaveLocally;
 	Button* bServerVisibility;

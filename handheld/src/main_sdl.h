@@ -413,6 +413,14 @@ static void handleFingerEvent(const SDL_TouchFingerEvent& finger, int type)
 	}
 }
 
+#if defined(__EMSCRIPTEN__)
+static int g_screenshotCountdown = 0;
+extern "C" void mcpe_request_screenshot()
+{
+	g_screenshotCountdown = 2;
+}
+#endif
+
 static void handleEvent(const SDL_Event& event)
 {
 	switch (event.type) {
@@ -433,6 +441,12 @@ static void handleEvent(const SDL_Event& event)
 		break;
 
 	case SDL_KEYDOWN: {
+#if defined(__EMSCRIPTEN__)
+		if (event.key.keysym.sym == SDLK_F2 && !event.key.repeat) {
+			mcpe_request_screenshot();
+			break;
+		}
+#endif
 		const unsigned char k = transformKey(event.key.keysym.sym);
 		if (k) Keyboard::feed(k, 1);
 		break;
@@ -512,6 +526,17 @@ static void runFrame()
 
 	g_state.app->update();
 	SDL_GL_SwapWindow(g_window);
+#if defined(__EMSCRIPTEN__)
+	if (g_screenshotCountdown > 0) {
+		--g_screenshotCountdown;
+		if (g_screenshotCountdown == 0) {
+			glFinish();
+			EM_ASM({
+				if (window.mcpeCaptureScreenshot) window.mcpeCaptureScreenshot();
+			});
+		}
+	}
+#endif
 
 #if defined(__EMSCRIPTEN__)
 	// beforeunload is best-effort at the best of times and is skipped outright

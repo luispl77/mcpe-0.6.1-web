@@ -1,5 +1,6 @@
 #include "Cow.h"
 #include "../player/Player.h"
+#include "../player/Inventory.h"
 #include "../../level/Level.h"
 #include "../../item/Item.h"
 
@@ -29,11 +30,23 @@ void Cow::readAdditionalSaveData( CompoundTag* tag ) {
 }
 
 bool Cow::interact( Player* player ) {
-	//ItemInstance item = player->inventory.getSelected();
-	//if (item != NULL && item.id == Item::bucket_empty->id) {
-	//    player->inventory.setItem(player->inventory.selected, /*new*/ ItemInstance(Item::milk));
-	//    return true;
-	//}
+	ItemInstance* item = (player && player->inventory) ? player->inventory->getSelected() : NULL;
+	if (item != NULL && item->id == Item::bucket_empty->id && item->count > 0) {
+		if (!player->abilities.instabuild) {
+			if (item->count <= 1) {
+				*item = ItemInstance(Item::milk, 1, 0);
+			} else {
+				item->count--;
+				ItemInstance milkInst(Item::milk, 1, 0);
+				if (!player->inventory->add(&milkInst) || milkInst.count > 0) {
+					if (level && !level->isClientSide) {
+						player->drop(new ItemInstance(milkInst), false);
+					}
+				}
+			}
+		}
+		return true;
+	}
 	return super::interact(player);
 }
 

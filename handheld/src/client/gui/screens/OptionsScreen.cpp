@@ -12,6 +12,10 @@
 #include "../components/ImageButton.h"
 #include "../components/OptionsGroup.h"
 
+#if defined(__EMSCRIPTEN__)
+extern "C" void mcpe_request_screenshot();
+#endif
+
 namespace {
 struct SkinPresetDef {
 	const char* id;
@@ -34,6 +38,7 @@ static const int kSkinPresetCount = (int)(sizeof(kSkinPresets) / sizeof(kSkinPre
 static const int kSkinBtnBaseId = 100;
 static const int kSkinCustomBtnId = 200;
 static const int kSkinUploadBtnId = 201;
+static const int kScreenshotBtnId = 202;
 
 static std::string skinDisplayName(const std::string& id) {
 	if (id == "custom") return "Custom";
@@ -52,6 +57,7 @@ OptionsScreen::OptionsScreen(ScreenId returnTo)
   returnTo(returnTo),
   btnSkinCustom(NULL),
   btnSkinUpload(NULL),
+  btnScreenshot(NULL),
   skinPreviewModel(0.0f, 0.0f),
   skinPreviewYaw(24.0f),
   draggingPreview(false),
@@ -90,6 +96,7 @@ OptionsScreen::~OptionsScreen() {
 	}
 	delete btnSkinCustom; btnSkinCustom = NULL;
 	delete btnSkinUpload; btnSkinUpload = NULL;
+	delete btnScreenshot; btnScreenshot = NULL;
 	categoryButtons.clear();
 	skinPresetButtons.clear();
 }
@@ -129,6 +136,13 @@ void OptionsScreen::init() {
 	btnSkinUpload = new Touch::TButton(kSkinUploadBtnId, "Upload PNG");
 	btnSkinUpload->visible = false;
 	buttons.push_back(btnSkinUpload);
+
+#if defined(__EMSCRIPTEN__)
+	if (returnTo == SCREEN_PAUSE) {
+		btnScreenshot = new Touch::TButton(kScreenshotBtnId, "Screenshot");
+		buttons.push_back(btnScreenshot);
+	}
+#endif
 
 	generateOptionScreens();
 }
@@ -221,6 +235,14 @@ void OptionsScreen::setupPositions() {
 		(*it)->y = offsetNum * buttonHeight;
 		(*it)->selected = false;
 		offsetNum++;
+	}
+	if (btnScreenshot) {
+		btnScreenshot->x = 0;
+		btnScreenshot->width = (categoryButtons.size() > 0 && categoryButtons[0]) ? categoryButtons[0]->width : 84;
+		btnScreenshot->height = buttonHeight;
+		int sy = offsetNum * buttonHeight + 4;
+		if (sy + buttonHeight > height) sy = height - buttonHeight;
+		btnScreenshot->y = sy;
 	}
 	bHeader->x = 0;
 	bHeader->y = 0;
@@ -353,6 +375,12 @@ void OptionsScreen::buttonClicked( Button* button ) {
 		if (minecraft->platform()) {
 			minecraft->platform()->uploadCustomSkin();
 		}
+	} else if(btnScreenshot && button->id == kScreenshotBtnId) {
+		minecraft->reloadOptions();
+		minecraft->setScreen(NULL);
+#if defined(__EMSCRIPTEN__)
+		mcpe_request_screenshot();
+#endif
 	}
 }
 

@@ -47,6 +47,7 @@ private:
 	std::vector<Touch::TButton*> skinPresetButtons;
 	Touch::TButton* btnSkinCustom;
 	Touch::TButton* btnSkinUpload;
+	Touch::TButton* btnScreenshot;
 	HumanoidModel skinPreviewModel;
 	float skinPreviewYaw;
 	bool draggingPreview;

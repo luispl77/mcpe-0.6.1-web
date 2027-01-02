@@ -289,7 +289,8 @@ void ChatScreen::updateMentionChips()
 					static const char* kGiveItems[] = {
 						"gold_block", "iron_block", "diamond_block", "diamond", "iron_ingot", "gold_ingot",
 						"coal", "cobblestone", "stone", "grass_block", "dirt", "planks", "oak_log", "glass",
-						"obsidian", "torch", "chest", "furnace", "bed", "tnt", "shears", "wood_door",
+						"obsidian", "torch", "chest", "furnace", "bed", "tnt", "shears", "bucket",
+						"water_bucket", "lava_bucket", "milk", "wood_door",
 						"diamond_sword", "diamond_pickaxe", "diamond_axe", "diamond_shovel", "bow", "arrow",
 						"bread", "steak", "wool", "glowstone", "nether_reactor", "bookshelf", "ladder", "sign"
 					};

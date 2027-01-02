@@ -47,6 +47,40 @@ inline bool isOwnerName(const std::string& name) {
 	return equalsIgnoreCase(name, "luis");
 }
 
+// Normalize common UTF-8 punctuation to plain ASCII so the CP437 bitmap font
+// renders clean characters instead of mojibake glyphs.
+inline std::string sanitizeForBitmapFont(const std::string& in) {
+	std::string out;
+	out.reserve(in.size());
+	const size_t n = in.size();
+	for (size_t i = 0; i < n; ++i) {
+		unsigned char c = (unsigned char)in[i];
+		if (c == 0xC2 && i + 1 < n) {
+			unsigned char c1 = (unsigned char)in[i + 1];
+			if (c1 == 0xA0) { out.push_back(' '); ++i; continue; }
+			if (c1 == 0xB7) { out.push_back('-'); ++i; continue; }
+		}
+		if (c == 0xE2 && i + 2 < n) {
+			unsigned char c1 = (unsigned char)in[i + 1];
+			unsigned char c2 = (unsigned char)in[i + 2];
+			if (c1 == 0x80) {
+				if (c2 == 0x93 || c2 == 0x94) { out.push_back('-'); i += 2; continue; }
+				if (c2 == 0x98 || c2 == 0x99) { out.push_back('\''); i += 2; continue; }
+				if (c2 == 0x9C || c2 == 0x9D) { out.push_back('"'); i += 2; continue; }
+				if (c2 == 0xA2) { out.push_back('-'); i += 2; continue; }
+				if (c2 == 0xA6) { out.append("..."); i += 2; continue; }
+			}
+			if (c1 == 0x86 && c2 == 0x92) { out.append("->"); i += 2; continue; }
+		}
+		if (c == '\r' || c == '\n' || c == '\t') {
+			out.push_back(' ');
+		} else if (c >= 32 && c < 127) {
+			out.push_back((char)c);
+		}
+	}
+	return out;
+}
+
 // Finds an active @prefix token at the end of `text` (ready for autocomplete).
 inline bool findActiveMention(const std::string& text, std::string::size_type& outAtPos, std::string& outPrefix) {
 	if (text.empty()) return false;
@@ -225,6 +259,39 @@ inline void drawChatLine(
 	const unsigned int aMask = ((unsigned int)(alpha & 0xff)) << 24;
 	const unsigned int whiteCol     = 0x00ffffffu | aMask;
 	const unsigned int ownerNameCol = 0x00ffe040u | aMask;
+
+	// Styled Mods + Turing channel prefix: "[Mods] Sender: ..."
+	if (msg.size() > 7 && msg.compare(0, 7, "[Mods] ") == 0) {
+		const unsigned int tagCol    = 0x00d098ffu | aMask;
+		const unsigned int turingCol = 0x009ee0ffu | aMask;
+		const unsigned int modCol    = 0x00a8f0a8u | aMask;
+		int curX = x;
+		std::string tag = "[Mods] ";
+		if (shadow) font->drawShadow(tag, (float)curX, (float)y, (int)tagCol);
+		else font->draw(tag, (float)curX, (float)y, (int)tagCol);
+		curX += font->width(tag);
+		std::string rest = msg.substr(7);
+		std::string::size_type colon = rest.find(':');
+		if (colon != std::string::npos && colon > 0 && colon <= 20) {
+			std::string sender = rest.substr(0, colon);
+			unsigned int sCol = isOwnerName(sender) ? ownerNameCol
+				: (equalsIgnoreCase(sender, "Turing") ? turingCol : modCol);
+			std::string sTok = sender + ":";
+			if (shadow) font->drawShadow(sTok, (float)curX, (float)y, (int)sCol);
+			else font->draw(sTok, (float)curX, (float)y, (int)sCol);
+			curX += font->width(sTok);
+			drawWithMentions(font, rest.substr(colon + 1), curX, y, 0xf2f0fa, selfName, alpha, shadow);
+		} else {
+			drawWithMentions(font, rest, curX, y, 0xf2f0fa, selfName, alpha, shadow);
+		}
+		return;
+	}
+
+	// Subtle continuation tint for word-wrapped lines
+	if (msg.size() > 2 && msg[0] == ' ' && msg[1] == ' ') {
+		drawWithMentions(font, msg, x, y, 0xe4e4ee, selfName, alpha, shadow);
+		return;
+	}
 
 	// Yellow sender name for luis: "<luis> ..."
 	if (msg.size() > 3 && msg[0] == '<') {

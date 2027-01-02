@@ -255,9 +255,13 @@ void Inventory::setupDefault() {
 #endif
 		addItem(new ItemInstance(Item::bow));
 		addItem(new ItemInstance(Item::sign));
+		addItem(new ItemInstance(Item::bucket_empty));
+		addItem(new ItemInstance(Item::milk));
 		bool allowHazards = (!player || !player->level || player->level->adventureSettings.allowCreativeHazards);
 		if (allowHazards) {
 			addItem(new ItemInstance(Item::flintAndSteel));
+			addItem(new ItemInstance(Item::bucket_water));
+			addItem(new ItemInstance(Item::bucket_lava));
 			addItem(new ItemInstance(Tile::water));
 			addItem(new ItemInstance(Tile::lava));
 		}
@@ -303,6 +307,8 @@ void Inventory::setupDefault() {
 static bool isCreativeHazardItem(const ItemInstance* it) {
 	if (!it) return false;
 	return it->id == Item::flintAndSteel->id
+		|| (Item::bucket_water && it->id == Item::bucket_water->id)
+		|| (Item::bucket_lava && it->id == Item::bucket_lava->id)
 		|| it->id == Tile::water->id
 		|| it->id == Tile::calmWater->id
 		|| it->id == Tile::lava->id
@@ -313,12 +319,14 @@ void Inventory::setCreativeHazards(bool allow) {
 	if (!_isCreative) return;
 
 	if (allow) {
-		const int wantedIds[3] = {
+		const int wantedIds[5] = {
 			Item::flintAndSteel->id,
+			Item::bucket_water->id,
+			Item::bucket_lava->id,
 			Tile::water->id,
 			Tile::lava->id
 		};
-		for (int w = 0; w < 3; ++w) {
+		for (int w = 0; w < 5; ++w) {
 			bool found = false;
 			for (unsigned int i = MAX_SELECTION_SIZE; i < items.size(); ++i) {
 				if (items[i] && items[i]->id == wantedIds[w]) {

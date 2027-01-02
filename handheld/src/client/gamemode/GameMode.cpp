@@ -114,13 +114,15 @@ bool GameMode::useItemOn(Player* player, Level* level, ItemInstance* item, int x
 
 bool GameMode::useItem( Player* player, Level* level, ItemInstance* item ) {
 	int oldCount = item->count;
+	int oldId = item->id;
+	ItemInstance sentItem(*item);
 
 	ItemInstance* itemInstance = item->use(level, player);
 	if(level->isClientSide) {
-		UseItemPacket packet(item, player->entityId, player->aimDirection);
+		UseItemPacket packet(&sentItem, player->entityId, player->aimDirection);
 		minecraft->raknetInstance->send(packet);
 	}
-	if (itemInstance != item || (itemInstance != NULL && itemInstance->count != oldCount)) {
+	if (itemInstance != item || (itemInstance != NULL && (itemInstance->count != oldCount || itemInstance->id != oldId))) {
 	    //player.inventory.items[player.inventory.selected] = itemInstance;
 	    //if (itemInstance.count == 0) {
 	    //    player.inventory.items[player.inventory.selected] = NULL;

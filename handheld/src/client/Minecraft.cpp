@@ -1267,6 +1267,8 @@ void Minecraft::handleBuildAction(BuildActionIntention* action) {
 				canStartUse = !player->abilities.invulnerable && player->isHurt();
 			} else if (held->id == Item::bow->id) {
 				canStartUse = player->abilities.instabuild || player->hasResource(Item::arrow->id);
+			} else if (Item::milk && held->id == Item::milk->id) {
+				canStartUse = true;
 			}
 			if (canStartUse) {
 				if (gameMode->useItem(player, level, held)) {
@@ -1290,10 +1292,15 @@ void Minecraft::handleBuildAction(BuildActionIntention* action) {
 			missTime = 10;
 		}
     } else if (hitResult.type == ENTITY) {
+        ItemInstance* heldEnt = player->inventory->getSelected();
+        bool cowMilkInteract = hitResult.entity
+            && hitResult.entity->getEntityTypeId() == MobTypes::Cow
+            && heldEnt && Item::bucket_empty && heldEnt->id == Item::bucket_empty->id;
         bool mobileFeedTap = action->isBuild() && action->isAttack()
             && hitResult.entity
-            && hitResult.entity->getCreatureBaseType() == MobTypes::BaseCreature
-            && ((Animal*)hitResult.entity)->canBeFed(player->inventory->getSelected());
+            && ((hitResult.entity->getCreatureBaseType() == MobTypes::BaseCreature
+                && ((Animal*)hitResult.entity)->canBeFed(heldEnt))
+                || cowMilkInteract);
         if (action->isAttack() && !mobileFeedTap) {
 			player->swing();
 			//LOGI("attacking!\n");
@@ -1302,7 +1309,7 @@ void Minecraft::handleBuildAction(BuildActionIntention* action) {
             gameMode->attack(player, hitResult.entity);
 		} else if (action->isInteract() || mobileFeedTap) {
 			if (mobileFeedTap) player->swing();
-			if (hitResult.entity->interactPreventDefault())
+			if (hitResult.entity->interactPreventDefault() || cowMilkInteract)
 				mayUse = false;
 			//LOGI("interacting!\n");
 			InteractPacket packet(InteractPacket::Interact, player->entityId, hitResult.entity->entityId);
@@ -1346,8 +1353,10 @@ void Minecraft::handleBuildAction(BuildActionIntention* action) {
 			//}
 		}
 	}
-	if (mayUse && action->isInteract()) {
-		ItemInstance* item = player->inventory->getSelected();
+	ItemInstance* useItemCand = player->inventory->getSelected();
+	bool bucketBuildTap = action->isBuild() && useItemCand && Item::bucket_empty && useItemCand->id == Item::bucket_empty->id;
+	if (mayUse && (action->isInteract() || bucketBuildTap)) {
+		ItemInstance* item = useItemCand;
 		if (item && !player->isUsingItem()) {
 			if (gameMode->useItem(player, level, item)) {
 				gameRenderer->itemInHandRenderer->itemUsed();

@@ -269,47 +269,91 @@ void Gui::addMessage(const std::string& _string) {
 		}
 	}
 
-	std::string string = _string;
-	s_inWrap = true;
-	while (minecraft->font->width(string) > MAX_MESSAGE_WIDTH) {
-		unsigned int i = 1;
-		while (i < string.length() && minecraft->font->width(string.substr(0, i + 1)) <= MAX_MESSAGE_WIDTH) {
-			i++;
+	const int screenW = (int)(minecraft->width * InvGuiScale);
+	int maxW = MAX_MESSAGE_WIDTH;
+	if (screenW > 40 && maxW > screenW - 18) maxW = screenW - 18;
+	if (maxW < 100) maxW = 100;
+
+	std::string rem = ChatMentions::sanitizeForBitmapFont(_string);
+	std::vector<std::string> lines;
+	bool firstLine = true;
+	while (!rem.empty()) {
+		std::string prefix = firstLine ? "" : "  ";
+		std::string candidate = prefix + rem;
+		if (minecraft->font->width(candidate) <= maxW) {
+			lines.push_back(candidate);
+			break;
 		}
-		addMessage(string.substr(0, i));
-		string = string.substr(i);
+		unsigned int fit = 1;
+		while (fit < rem.length() && minecraft->font->width(prefix + rem.substr(0, fit + 1)) <= maxW) {
+			fit++;
+		}
+		// Prefer breaking at the last space so words are never split mid-word.
+		unsigned int cut = fit;
+		std::string::size_type sp = rem.rfind(' ', fit);
+		if (sp != std::string::npos && sp > 0) {
+			cut = (unsigned int)sp;
+		}
+		lines.push_back(prefix + rem.substr(0, cut));
+		unsigned int nextPos = cut;
+		while (nextPos < rem.length() && rem[nextPos] == ' ') nextPos++;
+		rem = rem.substr(nextPos);
+		firstLine = false;
 	}
+	if (lines.empty()) lines.push_back("");
+
 	s_inWrap = false;
-	GuiMessage message;
-	message.message = string;
-	message.ticks = 0;
-	guiMessages.insert(guiMessages.begin(), message);
-	if (_chatScroll > 0) {
-		_chatScroll++;
-	}
-	while (guiMessages.size() > 250) {
-		guiMessages.pop_back();
+	for (unsigned int li = 0; li < lines.size(); ++li) {
+		GuiMessage message;
+		message.message = lines[li];
+		message.ticks = 0;
+		guiMessages.insert(guiMessages.begin(), message);
+		if (_chatScroll > 0) {
+			_chatScroll++;
+		}
+		while (guiMessages.size() > 250) {
+			guiMessages.pop_back();
+		}
 	}
 }
 
 void Gui::addHistoryMessage(const std::string& _string) {
 	if (!minecraft->font || _string.empty())
 		return;
-	std::string string = _string;
-	while (minecraft->font->width(string) > MAX_MESSAGE_WIDTH) {
-		unsigned int i = 1;
-		while (i < string.length() && minecraft->font->width(string.substr(0, i + 1)) <= MAX_MESSAGE_WIDTH) {
-			i++;
+	const int screenW = (int)(minecraft->width * InvGuiScale);
+	int maxW = MAX_MESSAGE_WIDTH;
+	if (screenW > 40 && maxW > screenW - 18) maxW = screenW - 18;
+	if (maxW < 100) maxW = 100;
+
+	std::string rem = ChatMentions::sanitizeForBitmapFont(_string);
+	bool firstLine = true;
+	while (!rem.empty()) {
+		std::string prefix = firstLine ? "" : "  ";
+		std::string candidate = prefix + rem;
+		if (minecraft->font->width(candidate) <= maxW) {
+			GuiMessage message;
+			message.message = candidate;
+			message.ticks = 20 * 10 + 1;
+			guiMessages.insert(guiMessages.begin(), message);
+			while (guiMessages.size() > 250) guiMessages.pop_back();
+			break;
 		}
-		addHistoryMessage(string.substr(0, i));
-		string = string.substr(i);
-	}
-	GuiMessage message;
-	message.message = string;
-	message.ticks = 20 * 10 + 1; // Already faded on closed HUD; visible immediately when chat opens
-	guiMessages.insert(guiMessages.begin(), message);
-	while (guiMessages.size() > 250) {
-		guiMessages.pop_back();
+		unsigned int fit = 1;
+		while (fit < rem.length() && minecraft->font->width(prefix + rem.substr(0, fit + 1)) <= maxW) {
+			fit++;
+		}
+		unsigned int cut = fit;
+		std::string::size_type sp = rem.rfind(' ', fit);
+		if (sp != std::string::npos && sp > 0) cut = (unsigned int)sp;
+		GuiMessage message;
+		message.message = prefix + rem.substr(0, cut);
+		message.ticks = 20 * 10 + 1;
+		guiMessages.insert(guiMessages.begin(), message);
+		while (guiMessages.size() > 250) guiMessages.pop_back();
+		unsigned int nextPos = cut;
+		while (nextPos < rem.length() && rem[nextPos] == ' ') nextPos++;
+		rem = rem.substr(nextPos);
+		firstLine = false;
 	}
 }
 
@@ -646,7 +690,7 @@ void Gui::onConfigChanged( const Config& c ) {
 	} else {
 		_numSlots = Inventory::MAX_SELECTION_SIZE; // Xperia Play
 	}
-	MAX_MESSAGE_WIDTH = c.guiWidth;
+	MAX_MESSAGE_WIDTH = Mth::Max(120, c.guiWidth - 18);
 }
 
 float Gui::floorAlignToScreenPixel(float v) {

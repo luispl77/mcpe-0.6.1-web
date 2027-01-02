@@ -183,6 +183,91 @@
   #mpMsg { font-size: 12px; color: #7a9; min-height: 1.2em; }
   #mpMsg a { color: #9d6; }
 
+
+  /* In-game Screenshot preview & share overlay */
+  #mcpe-shot-flash {
+    position: fixed;
+    inset: 0;
+    background: #fff;
+    opacity: 0;
+    pointer-events: none;
+    z-index: 9998;
+    transition: opacity 0.16s ease-out;
+  }
+  #mcpe-shot-flash.on { opacity: 0.72; transition: none; }
+  #mcpe-shot-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(8, 10, 14, 0.78);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 9999;
+    padding: 12px;
+    box-sizing: border-box;
+    touch-action: manipulation;
+  }
+  #mcpe-shot-overlay.open { display: flex; }
+  #mcpe-shot-card {
+    background: #22252b;
+    border: 2px solid #555b66;
+    border-radius: 6px;
+    box-shadow: 0 12px 36px rgba(0,0,0,0.65);
+    max-width: min(92vw, 640px);
+    max-height: 92vh;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
+    box-sizing: border-box;
+    color: #eee;
+  }
+  #mcpe-shot-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 13px;
+    font-weight: 700;
+    color: #ffe27a;
+  }
+  #mcpe-shot-status {
+    font-size: 11px;
+    font-weight: 400;
+    color: #9ed8a4;
+  }
+  #mcpe-shot-img {
+    display: block;
+    max-width: 100%;
+    max-height: 54vh;
+    width: auto;
+    height: auto;
+    object-fit: contain;
+    border: 1px solid #3f444e;
+    border-radius: 3px;
+    background: #000;
+    margin: 0 auto;
+  }
+  #mcpe-shot-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+  }
+  #mcpe-shot-actions button {
+    padding: 7px 14px;
+    font-size: 13px;
+    font-weight: 600;
+    border-radius: 4px;
+    min-width: 82px;
+  }
+  #mcpe-shot-share { background: #3b6d3b; border-color: #5ca25c; color: #fff; }
+  #mcpe-shot-share:hover { background: #488548; }
+  #mcpe-shot-copy { background: #325478; border-color: #5284b8; color: #fff; }
+  #mcpe-shot-copy:hover { background: #3e6996; }
+  #mcpe-shot-save { background: #4a4a4a; border-color: #6b6b6b; color: #fff; }
+  #mcpe-shot-close { background: #2c2c2c; border-color: #555; color: #ccc; }
+
   /* The launch overlay and the exit button belong to the touch layout only. */
   #launch, #exit { display: none; }
 
@@ -3588,6 +3673,164 @@
         if (id && passwords()[id]) return true;
         if (tok && ownsWorld(id, ownerForRoute(route))) return true;
         return false;
+      }
+    };
+  })();
+  </script>
+
+
+  <div id="mcpe-shot-flash"></div>
+  <div id="mcpe-shot-overlay" role="dialog" aria-label="In-game screenshot">
+    <div id="mcpe-shot-card">
+      <div id="mcpe-shot-head">
+        <span>Screenshot</span>
+        <span id="mcpe-shot-status"></span>
+      </div>
+      <img id="mcpe-shot-img" alt="Minecraft Pocket Edition screenshot">
+      <div id="mcpe-shot-actions">
+        <button id="mcpe-shot-share" type="button">Share</button>
+        <button id="mcpe-shot-copy" type="button">Copy</button>
+        <button id="mcpe-shot-save" type="button">Save PNG</button>
+        <button id="mcpe-shot-close" type="button">Back to Game</button>
+      </div>
+    </div>
+  </div>
+  <script>
+  (function () {
+    var flashEl   = document.getElementById('mcpe-shot-flash');
+    var overlayEl = document.getElementById('mcpe-shot-overlay');
+    var imgEl     = document.getElementById('mcpe-shot-img');
+    var statusEl  = document.getElementById('mcpe-shot-status');
+    var shareBtn  = document.getElementById('mcpe-shot-share');
+    var copyBtn   = document.getElementById('mcpe-shot-copy');
+    var saveBtn   = document.getElementById('mcpe-shot-save');
+    var closeBtn  = document.getElementById('mcpe-shot-close');
+
+    var lastDataUrl = '';
+    var lastBlob    = null;
+    var lastName    = 'mcpe-screenshot.png';
+
+    function dataUrlToBlob(dataUrl) {
+      var parts = dataUrl.split(',');
+      var bin = atob(parts[1] || '');
+      var len = bin.length;
+      var bytes = new Uint8Array(len);
+      for (var i = 0; i < len; i++) bytes[i] = bin.charCodeAt(i);
+      return new Blob([bytes], { type: 'image/png' });
+    }
+
+    function makeFilename() {
+      var d = new Date();
+      function p2(n) { return n < 10 ? '0' + n : '' + n; }
+      return 'mcpe-' + d.getFullYear() + p2(d.getMonth() + 1) + p2(d.getDate())
+        + '-' + p2(d.getHours()) + p2(d.getMinutes()) + p2(d.getSeconds()) + '.png';
+    }
+
+    function setStatus(msg, isErr) {
+      if (!statusEl) return;
+      statusEl.textContent = msg || '';
+      statusEl.style.color = isErr ? '#ff9696' : '#9ed8a4';
+    }
+
+    function closeOverlay() {
+      if (!overlayEl) return;
+      overlayEl.classList.remove('open');
+      setStatus('');
+    }
+
+    ['mousedown', 'mouseup', 'mousemove', 'touchstart', 'touchmove', 'touchend', 'click', 'keydown'].forEach(function (ev) {
+      overlayEl.addEventListener(ev, function (e) {
+        if (ev === 'keydown' && e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          closeOverlay();
+          return;
+        }
+        e.stopPropagation();
+      }, false);
+    });
+    overlayEl.addEventListener('click', function (e) {
+      if (e.target === overlayEl) closeOverlay();
+    });
+    closeBtn.addEventListener('click', closeOverlay);
+
+    saveBtn.addEventListener('click', function () {
+      if (!lastDataUrl) return;
+      var a = document.createElement('a');
+      a.href = lastDataUrl;
+      a.download = lastName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setStatus('Saved ' + lastName);
+    });
+
+    copyBtn.addEventListener('click', function () {
+      if (!lastBlob || !navigator.clipboard || !window.ClipboardItem) {
+        setStatus('Clipboard image not supported here', true);
+        return;
+      }
+      navigator.clipboard.write([new ClipboardItem({ 'image/png': lastBlob })]).then(function () {
+        setStatus('Copied to clipboard!');
+      }).catch(function () {
+        setStatus('Copy blocked - use Save PNG', true);
+      });
+    });
+
+    shareBtn.addEventListener('click', function () {
+      if (!lastBlob || !navigator.share) {
+        setStatus('Share not supported - use Save PNG', true);
+        return;
+      }
+      var file = new File([lastBlob], lastName, { type: 'image/png' });
+      var payload = { files: [file], title: 'MCPE 0.6.1 Screenshot' };
+      if (navigator.canShare && !navigator.canShare(payload)) {
+        setStatus('File share unsupported - use Save PNG', true);
+        return;
+      }
+      navigator.share(payload).then(function () {
+        setStatus('Shared!');
+      }).catch(function (err) {
+        if (err && err.name === 'AbortError') return;
+        setStatus('Share canceled - use Save PNG', true);
+      });
+    });
+
+    window.mcpeCaptureScreenshot = function () {
+      try {
+        var cvs = document.getElementById('canvas');
+        if (!cvs) return;
+        var dataUrl = cvs.toDataURL('image/png');
+        if (!dataUrl || dataUrl.length < 100) return;
+
+        lastDataUrl = dataUrl;
+        lastBlob    = dataUrlToBlob(dataUrl);
+        lastName    = makeFilename();
+
+        if (document.pointerLockElement && document.exitPointerLock) {
+          try { document.exitPointerLock(); } catch (_) {}
+        }
+
+        if (flashEl) {
+          flashEl.classList.add('on');
+          setTimeout(function () { flashEl.classList.remove('on'); }, 35);
+        }
+
+        var canFileShare = false;
+        try {
+          if (navigator.share && typeof File === 'function') {
+            var testFile = new File([lastBlob], lastName, { type: 'image/png' });
+            canFileShare = !navigator.canShare || navigator.canShare({ files: [testFile] });
+          }
+        } catch (_) {}
+        shareBtn.style.display = canFileShare ? '' : 'none';
+        copyBtn.style.display = (navigator.clipboard && window.ClipboardItem) ? '' : 'none';
+
+        imgEl.src = dataUrl;
+        setStatus('Ready to share or save');
+        overlayEl.classList.add('open');
+      } catch (err) {
+        console.error('[MCPE] screenshot capture failed:', err);
       }
     };
   })();

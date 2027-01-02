@@ -417,22 +417,52 @@ void ServerSideNetworkHandler::pollModChatNotify(bool initOnly)
 	std::string body   = line.substr(t3 + 1);
 	if (sender.empty() || body.empty()) return;
 
-	// Split long replies into <=100-char lines so MCPE HUD chat never clips them
-	std::string full = "[Mods] " + sender + ": " + body;
-	std::vector<std::string> chunks;
-	size_t pos = 0;
-	while (pos < full.size() && chunks.size() < 6) {
-		size_t rem = full.size() - pos;
-		if (rem <= 100) {
-			chunks.push_back(full.substr(pos));
-			break;
+	// Normalize UTF-8 punctuation to plain ASCII for the MCPE bitmap font,
+	// and keep each Mod Chat reply intact so the client word-wraps to screen width.
+	std::string cleanBody;
+	cleanBody.reserve(body.size());
+	for (size_t i = 0; i < body.size(); ++i) {
+		unsigned char c = (unsigned char)body[i];
+		if (c == 0xC2 && i + 1 < body.size()) {
+			unsigned char c1 = (unsigned char)body[i + 1];
+			if (c1 == 0xA0) { cleanBody.push_back(' '); ++i; continue; }
+			if (c1 == 0xB7) { cleanBody.push_back('-'); ++i; continue; }
 		}
-		size_t cut = 100;
-		size_t sp = full.rfind(' ', pos + cut);
-		if (sp != std::string::npos && sp > pos + 20) cut = sp - pos;
-		chunks.push_back(full.substr(pos, cut));
-		pos += cut;
-		while (pos < full.size() && full[pos] == ' ') ++pos;
+		if (c == 0xE2 && i + 2 < body.size()) {
+			unsigned char c1 = (unsigned char)body[i + 1];
+			unsigned char c2 = (unsigned char)body[i + 2];
+			if (c1 == 0x80) {
+				if (c2 == 0x93 || c2 == 0x94) { cleanBody.push_back('-'); i += 2; continue; }
+				if (c2 == 0x98 || c2 == 0x99) { cleanBody.push_back('\''); i += 2; continue; }
+				if (c2 == 0x9C || c2 == 0x9D) { cleanBody.push_back('"'); i += 2; continue; }
+				if (c2 == 0xA2) { cleanBody.push_back('-'); i += 2; continue; }
+				if (c2 == 0xA6) { cleanBody.append("..."); i += 2; continue; }
+			}
+			if (c1 == 0x86 && c2 == 0x92) { cleanBody.append("->"); i += 2; continue; }
+		}
+		if (c >= 32 && c < 127) cleanBody.push_back((char)c);
+		else if (c == '\t' || c == '\r' || c == '\n') cleanBody.push_back(' ');
+	}
+	if (cleanBody.empty()) return;
+	std::string full = "[Mods] " + sender + ": " + cleanBody;
+	std::vector<std::string> chunks;
+	if (full.size() <= 360) {
+		chunks.push_back(full);
+	} else {
+		size_t pos = 0;
+		while (pos < full.size() && chunks.size() < 4) {
+			size_t rem = full.size() - pos;
+			if (rem <= 240) {
+				chunks.push_back((pos == 0 ? "" : "  ") + full.substr(pos));
+				break;
+			}
+			size_t cut = 240;
+			size_t sp = full.rfind(' ', pos + cut);
+			if (sp != std::string::npos && sp > pos + 40) cut = sp - pos;
+			chunks.push_back((pos == 0 ? "" : "  ") + full.substr(pos, cut));
+			pos += cut;
+			while (pos < full.size() && full[pos] == ' ') ++pos;
+		}
 	}
 
 	for (unsigned int i = 0; i < level->players.size(); ++i) {
@@ -650,6 +680,14 @@ static bool resolveGiveItemServer(const std::string& token, int& outId, int& out
 		{ "goldleggings", 316, 0, "gold_leggings" },
 		{ "goldboots", 317, 0, "gold_boots" },
 		{ "flint", 318, 0, "flint" },
+		{ "bucket", 325, 0, "bucket" },
+		{ "emptybucket", 325, 0, "bucket" },
+		{ "waterbucket", 326, 0, "water_bucket" },
+		{ "bucketwater", 326, 0, "water_bucket" },
+		{ "lavabucket", 327, 0, "lava_bucket" },
+		{ "bucketlava", 327, 0, "lava_bucket" },
+		{ "milk", 335, 0, "milk" },
+		{ "milkbucket", 335, 0, "milk" },
 		{ "porkchop", 319, 0, "porkchop" },
 		{ "cookedporkchop", 320, 0, "cooked_porkchop" },
 		{ "painting", 321, 0, "painting" },
@@ -1552,6 +1590,8 @@ static bool isAllowedItemForModeServer(int id, bool isCreative, const Level* lev
 	if (isCreative) {
 		if (level && !level->adventureSettings.allowCreativeHazards) {
 			if (id == Item::flintAndSteel->id
+				|| (Item::bucket_water && id == Item::bucket_water->id)
+				|| (Item::bucket_lava && id == Item::bucket_lava->id)
 				|| id == Tile::water->id || id == Tile::calmWater->id
 				|| id == Tile::lava->id || id == Tile::calmLava->id) {
 				return false;
@@ -1937,8 +1977,16 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, Interact
 			minecraft->gameMode->attack(player, entity);
 		}
 		else if (InteractPacket::Interact == packet->action) {
+			ItemInstance* heldBefore = (!minecraft->isCreativeMode() && player->inventory) ? player->inventory->getSelected() : NULL;
+			bool mayMilkCow = (heldBefore && Item::bucket_empty && heldBefore->id == Item::bucket_empty->id && entity->getEntityTypeId() == MobTypes::Cow);
 			player->swing();
 			minecraft->gameMode->interact(player, entity);
+			if (mayMilkCow) {
+				SendInventoryPacket invSync(player, false);
+				RakNet::BitStream bs;
+				invSync.write(&bs);
+				rakPeer->Send(&bs, HIGH_PRIORITY, RELIABLE_ORDERED, 0, player->owner, false);
+			}
 		}
 		else {
 			return;
@@ -2001,7 +2049,31 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, UseItemP
 			}
 			// Special case: x,y,z means direction-of-action
 			player->aimDirection.set(packet->x / 32768.0f, packet->y / 32768.0f, packet->z / 32768.0f);
+			int useId = packet->item.id;
+			bool isBucketAir = (Item::bucket_empty && useId == Item::bucket_empty->id)
+				|| (Item::milk && useId == Item::milk->id);
+			if (isBucketAir && !isCreative) {
+				selectHeldItemOnServer(player, packet->item.id, packet->item.getAuxValue());
+				ItemInstance* held = player->inventory ? player->inventory->getSelected() : NULL;
+				if (!held || held->id != packet->item.id || held->count <= 0) {
+					LOGW("[ANTICHEAT] UseItem(air) bucket mismatch item=%d by %s\n", useId, player->name.c_str());
+					SendInventoryPacket invSync(player, false);
+					RakNet::BitStream bs;
+					invSync.write(&bs);
+					rakPeer->Send(&bs, HIGH_PRIORITY, RELIABLE_ORDERED, 0, player->owner, false);
+					return;
+				}
+			}
+			if (Item::bucket_empty && useId == Item::bucket_empty->id) {
+				player->finishLerp();
+			}
 			minecraft->gameMode->useItem(player, level, &packet->item);
+			if (Item::bucket_empty && useId == Item::bucket_empty->id && !isCreative) {
+				SendInventoryPacket invSync(player, false);
+				RakNet::BitStream bs;
+				invSync.write(&bs);
+				rakPeer->Send(&bs, HIGH_PRIORITY, RELIABLE_ORDERED, 0, player->owner, false);
+			}
 		}
 		else {
 			int x = packet->x, y = packet->y, z = packet->z;
@@ -2033,9 +2105,32 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, UseItemP
 			if (t && t->use(level, x, y, z, player)) return;
 			if (packet->item.isNull()) return;
 
-			if (!minecraft->gameMode->useItemOn(player, level, &packet->item, packet->x, packet->y, packet->z, packet->face,
-				Vec3(packet->clickX + packet->x, packet->clickY + packet->y, packet->clickZ + packet->z))) {
+			int useOnId = packet->item.id;
+			bool isFilledBucket = (Item::bucket_water && useOnId == Item::bucket_water->id)
+				|| (Item::bucket_lava && useOnId == Item::bucket_lava->id);
+			if (isFilledBucket && !isCreative) {
+				selectHeldItemOnServer(player, packet->item.id, packet->item.getAuxValue());
+				ItemInstance* held = player->inventory ? player->inventory->getSelected() : NULL;
+				if (!held || held->id != packet->item.id || held->count <= 0) {
+					LOGW("[ANTICHEAT] UseItem bucket mismatch item=%d by %s\n", useOnId, player->name.c_str());
+					sendAdjacentTileSyncServer(level, x, y, z, packet->face);
+					SendInventoryPacket invSync(player, false);
+					RakNet::BitStream bs;
+					invSync.write(&bs);
+					rakPeer->Send(&bs, HIGH_PRIORITY, RELIABLE_ORDERED, 0, player->owner, false);
+					return;
+				}
+			}
+			bool usedOk = minecraft->gameMode->useItemOn(player, level, &packet->item, packet->x, packet->y, packet->z, packet->face,
+				Vec3(packet->clickX + packet->x, packet->clickY + packet->y, packet->clickZ + packet->z));
+			if (!usedOk) {
 				sendAdjacentTileSyncServer(level, x, y, z, packet->face);
+			}
+			if (isFilledBucket && !isCreative) {
+				SendInventoryPacket invSync(player, false);
+				RakNet::BitStream bs;
+				invSync.write(&bs);
+				rakPeer->Send(&bs, HIGH_PRIORITY, RELIABLE_ORDERED, 0, player->owner, false);
 			}
 		}
 	}
@@ -2056,7 +2151,14 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, EntityEv
 		return;
 	}
 	if (!p->isUsingItem()) return;
+	bool wasMilk = (!minecraft->isCreativeMode() && p->getUseItem() && Item::milk && p->getUseItem()->id == Item::milk->id);
 	p->handleEntityEvent(packet->eventId);
+	if (wasMilk) {
+		SendInventoryPacket invSync(p, false);
+		RakNet::BitStream bs;
+		invSync.write(&bs);
+		rakPeer->Send(&bs, HIGH_PRIORITY, RELIABLE_ORDERED, 0, p->owner, false);
+	}
 }
 
 void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, PlayerActionPacket* packet)

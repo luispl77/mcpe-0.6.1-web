@@ -7,11 +7,16 @@
 #include "../../../network/RakNetInstance.h"
 #include "../../../network/ServerSideNetworkHandler.h"
 
+#if defined(__EMSCRIPTEN__)
+extern "C" void mcpe_request_screenshot();
+#endif
+
 PauseScreen::PauseScreen(bool wasBackPaused)
 :	saveStep(0),
 	visibleTime(0),
 	bContinue(0),
 	bOptions(0),
+	bScreenshot(0),
 	bQuit(0),
 	bQuitAndSaveLocally(0),
 	bServerVisibility(0),
@@ -39,6 +44,7 @@ PauseScreen::PauseScreen(bool wasBackPaused)
 PauseScreen::~PauseScreen() {
 	delete bContinue;
 	delete bOptions;
+	delete bScreenshot;
 	delete bQuit;
 	delete bQuitAndSaveLocally;
 	delete bServerVisibility;
@@ -52,6 +58,7 @@ void PauseScreen::init() {
 		bQuitAndSaveLocally = new Touch::TButton(3, "Quit and copy map");
 		bServerVisibility = new Touch::TButton(4, "");
 		bOptions = new Touch::TButton(6, "Options");
+		bScreenshot = new Touch::TButton(7, "Screenshot");
 //		bThirdPerson = new Touch::TButton(5, "Toggle 3:rd person view");
 	} else {
 		bContinue = new Button(1, "Back to game");
@@ -59,11 +66,15 @@ void PauseScreen::init() {
 		bQuitAndSaveLocally = new Button(3, "Quit and copy map");
 		bServerVisibility = new Button(4, "");
 		bOptions = new Button(6, "Options");
+		bScreenshot = new Button(7, "Screenshot");
 //		bThirdPerson = new Button(5, "Toggle 3:rd person view");
 	}
 
 	buttons.push_back(bContinue);
 	buttons.push_back(bOptions);
+#if defined(__EMSCRIPTEN__)
+	buttons.push_back(bScreenshot);
+#endif
 	buttons.push_back(bQuit);
 
 	bSound.updateImage(&minecraft->options);
@@ -107,13 +118,21 @@ void PauseScreen::setupPositions() {
 
 	bContinue->width = bQuit->width = /*bThirdPerson->w =*/ 160;
 	bQuitAndSaveLocally->width = bServerVisibility->width = 160;
-	bOptions->width = 160;
-
 	bContinue->x = (width - bContinue->width) / 2;
 	bContinue->y = yBase + 32 * 1;
 
+#if defined(__EMSCRIPTEN__)
+	bOptions->width = 78;
+	bScreenshot->width = 78;
+	bOptions->x = (width - 160) / 2;
+	bOptions->y = yBase + 32 * 2;
+	bScreenshot->x = bOptions->x + 78 + 4;
+	bScreenshot->y = yBase + 32 * 2;
+#else
+	bOptions->width = 160;
 	bOptions->x = (width - bOptions->width) / 2;
 	bOptions->y = yBase + 32 * 2;
+#endif
 
 	bQuit->x = (width - bQuit->width) / 2;
 	bQuit->y = yBase + 32 * 3;
@@ -166,6 +185,13 @@ void PauseScreen::buttonClicked(Button* button) {
 		// leaving the world just to change the mouse sensitivity.
 		minecraft->setScreen(new OptionsScreen(SCREEN_PAUSE));
 	}
+#if defined(__EMSCRIPTEN__)
+	if (bScreenshot && button->id == bScreenshot->id) {
+		minecraft->setScreen(NULL);
+		mcpe_request_screenshot();
+		return;
+	}
+#endif
     if (button->id == bQuit->id) {
 		minecraft->leaveGame();
     }
