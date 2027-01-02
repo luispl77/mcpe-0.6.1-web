@@ -10,6 +10,7 @@
 #include "../../../network/RakNetInstance.h"
 #include "../../../network/packet/MoveEntityPacket.h"
 #include "../../../network/packet/SetEntityMotionPacket.h"
+#include "../../../network/packet/SendInventoryPacket.h"
 
 const int ItemEntity::LIFETIME = 5 * 60 * SharedConstants::TicksPerSecond; // Five minutes, changed in 0.3.3!
 
@@ -159,18 +160,56 @@ bool ItemEntity::hurt( Entity* source, int damage )
 
 void ItemEntity::playerTouch( Player* player )
 {
-	if (level->isClientSide) return;
+	if (level->isClientSide || removed) return;
+	if (throwTime != 0 || !player->isAlive()) return;
+	if (item.isNull() || item.count <= 0) {
+		remove();
+		return;
+	}
 
 	int orgCount = item.count;
-	if (throwTime == 0 && player->isAlive()) {
-		if (player->inventory->add(&item)) {
-			LOGI("[PICKUP] %s entity=%d item=%d count=%d\n", player->name.c_str(), entityId, item.id, orgCount);
-			level->playSound(this, "random.pop", 0.3f, ((sharedRandom.nextFloat() - sharedRandom.nextFloat()) * 0.7f + 1.0f) * 2.f);
-			player->take(this, orgCount);
-			if (item.count <= 0) remove();
-		} else {
-			LOGI("[PICKUP-FAIL] %s entity=%d item=%d count=%d\n", player->name.c_str(), entityId, item.id, orgCount);
+	bool isCreative = player->abilities.instabuild
+		|| (level->getLevelData() && level->getLevelData()->getGameType() == GameType::Creative);
+	if (isCreative) {
+		item.count = 0;
+		LOGI("[PICKUP] %s entity=%d item=%d count=%d (creative)\n", player->name.c_str(), entityId, item.id, orgCount);
+		level->playSound(this, "random.pop", 0.3f, ((sharedRandom.nextFloat() - sharedRandom.nextFloat()) * 0.7f + 1.0f) * 2.f);
+		player->take(this, orgCount);
+		remove();
+		return;
+	}
+
+	// FillingContainer::add() returns true only when item.count reaches 0;
+	// on a partial fit it returns false while still decrementing item.count.
+	bool addedAll = player->inventory->add(&item);
+	int takenCount = orgCount - item.count;
+	if (addedAll || takenCount > 0) {
+		if (takenCount <= 0) {
+			// Safety guard: never leave an ItemEntity alive after a fake/special inventory returns true
+			takenCount = orgCount;
+			item.count = 0;
 		}
+		LOGI("[PICKUP] %s entity=%d item=%d taken=%d rem=%d\n", player->name.c_str(), entityId, item.id, takenCount, item.count);
+		level->playSound(this, "random.pop", 0.3f, ((sharedRandom.nextFloat() - sharedRandom.nextFloat()) * 0.7f + 1.0f) * 2.f);
+		if (item.count > 0) {
+			// Partial stack fit: sync exact updated inventory to client (avoiding TakeItemEntityPacket
+			// which carries no count and would make the client re-drop the remainder), spawn a fresh
+			// remainder entity, and unconditionally remove this entity.
+			if (level->raknetInstance) {
+				SendInventoryPacket invPkt(player, false);
+				level->raknetInstance->send(player->owner, invPkt);
+			}
+			ItemEntity* rem = new ItemEntity(level, x, y, z, item);
+			rem->xd = 0.0f;
+			rem->yd = 0.05f;
+			rem->zd = 0.0f;
+			rem->throwTime = 20;
+			rem->age = age;
+			level->addEntity(rem);
+		} else {
+			player->take(this, takenCount);
+		}
+		remove();
 	}
 }
 

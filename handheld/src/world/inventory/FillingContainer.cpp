@@ -405,7 +405,7 @@ int FillingContainer::getNumLinkedSlots() {
 
 int FillingContainer::getSlotWithRemainingSpace( const ItemInstance& item )
 {
-	for (unsigned int i = 0; i < items.size(); i++) {
+	for (unsigned int i = numLinkedSlots; i < items.size(); i++) {
 		if (items[i] != NULL && items[i]->id == item.id
 		 && items[i]->isStackable()
 		 && items[i]->count < items[i]->getMaxStackSize()

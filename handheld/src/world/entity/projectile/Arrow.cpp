@@ -321,7 +321,7 @@ void Arrow::readAdditionalSaveData( CompoundTag* tag )
 
 void Arrow::playerTouch( Player* player )
 {
-	if (level->isClientSide) return;
+	if (level->isClientSide || removed) return;
 
 	if (inGround && playerArrow && shakeTime <= 0) {
 		ItemInstance item(Item::arrow, 1);

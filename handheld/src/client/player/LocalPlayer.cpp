@@ -518,6 +518,7 @@ void LocalPlayer::drop( ItemInstance* item, bool randomly )
 	if (level->isClientSide) {
 		DropItemPacket packet(entityId, *item);
 		minecraft->raknetInstance->send(packet);
+		if (sentInventoryDelay < 20) sentInventoryDelay = 0;
 		// delete the ItemEntity here, since we don't add it to level
 		delete item;
 	} else {

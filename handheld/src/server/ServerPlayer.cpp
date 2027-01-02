@@ -32,7 +32,8 @@ ServerPlayer::ServerPlayer( Minecraft* minecraft, Level* level )
 	_containerCounter(0),
 	_containerOpenTick(0)
 {
-	hasFakeInventory = true;
+	// Real synced inventory via SendInventoryPacket so pickups honor full slots server-side
+	hasFakeInventory = false;
 	footSize = 0;
 }
 

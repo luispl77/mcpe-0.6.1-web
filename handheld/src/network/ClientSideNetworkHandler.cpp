@@ -449,10 +449,14 @@ void ClientSideNetworkHandler::handle(const RakNet::RakNetGUID& source, TakeItem
 	if (item.isNull())
 		return;
 
-	// try take it and if we don't have space; re-throw it
+	// try take it and if we don't have space; sync full inventory immediately and re-throw once
 	if (minecraft->player->entityId == packet->playerId
 	&& !minecraft->player->inventory->add(&item)) {
 		LOGI("[PICKUP-FULL] item=%d count=%d\n", item.id, item.count);
+		if (!minecraft->isCreativeMode()) {
+			SendInventoryPacket invSync(minecraft->player, false);
+			minecraft->raknetInstance->send(invSync);
+		}
 		DropItemPacket dropPacket(packet->playerId, item);
 		minecraft->raknetInstance->send(dropPacket);
 	}

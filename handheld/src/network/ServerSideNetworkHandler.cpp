@@ -739,8 +739,16 @@ void ServerSideNetworkHandler::onNewClient(const RakNet::RakNetGUID& clientGuid)
 	LOGI("onNewClient, client guid: %s\n", clientGuid.ToString());
 }
 
+struct DropRateWindowServer {
+	double windowStart;
+	int count;
+	DropRateWindowServer() : windowStart(0.0), count(0) {}
+};
+static std::map<RakNet::RakNetGUID, DropRateWindowServer> s_dropRateWindows;
+
 void ServerSideNetworkHandler::onDisconnect(const RakNet::RakNetGUID& guid)
 {
+	s_dropRateWindows.erase(guid);
 	if (Player* pending = popPendingPlayer(guid))
 		delete pending;
 	if (!level) return;
@@ -1737,6 +1745,28 @@ void ServerSideNetworkHandler::handle( const RakNet::RakNetGUID& source, DropIte
 		if (!sanitizePacketItemServer(dropItem, false, level) || dropItem.isNull()) {
 			LOGW("[ANTICHEAT] DropItem blocked item=%d by %s\n", origId, p->name.c_str());
 			return;
+		}
+		// Per-player drop rate limit + global ItemEntity cap to prevent entity blowups
+		double now = getTimeS();
+		DropRateWindowServer& win = s_dropRateWindows[source];
+		if (now - win.windowStart >= 1.0) {
+			win.windowStart = now;
+			win.count = 0;
+		}
+		if (++win.count > 20) {
+			LOGW("[ANTICHEAT] DropItem rate-limited (%d/s) by %s\n", win.count, p->name.c_str());
+			return;
+		}
+		if (level->entities.size() > 600) {
+			int itemCount = 0;
+			for (unsigned int ei = 0; ei < level->entities.size(); ++ei) {
+				Entity* e = level->entities[ei];
+				if (e && !e->removed && e->isItemEntity()) ++itemCount;
+			}
+			if (itemCount >= 600) {
+				LOGW("[ANTICHEAT] DropItem cap reached (%d items in level) by %s\n", itemCount, p->name.c_str());
+				return;
+			}
 		}
 		// Allow drop if player carries it (inventory/armor), has a container open (furnace overflow),
 		// or has a completely full inventory (crafting/pickup overflow).
