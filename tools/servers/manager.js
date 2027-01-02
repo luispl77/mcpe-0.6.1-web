@@ -148,6 +148,9 @@ const CREATE_PER_HOUR = Number(process.env.MCPE_CREATE_PER_HOUR || 6);
 const ACCOUNTS_FILE = process.env.MCPE_ACCOUNTS_FILE || path.join(ROOT || '.', 'accounts.json');
 const CHAT_FILE     = process.env.MCPE_CHAT_FILE || path.join(ROOT || '.', 'chat.json');
 const DMS_FILE      = process.env.MCPE_DMS_FILE || path.join(ROOT || '.', 'dms.json');
+const MODCHAT_FILE  = process.env.MCPE_MODCHAT_FILE || path.join(ROOT || '.', 'modchat.json');
+const MODCHAT_NOTIFY_FILE = process.env.MCPE_MODCHAT_NOTIFY_FILE || path.join(ROOT || '.', 'modchat_notify.txt');
+const MAX_MODCHAT   = 300;
 const MAX_DM_THREAD = 100;
 const MAX_FRIENDS   = 200;
 const MODERATION_FILE = process.env.MCPE_MODERATION_FILE || path.join(ROOT || '.', 'moderation.txt');
@@ -188,6 +191,8 @@ const signups = new Map();   // source -> [timestamps]
 const chatRates = new Map(); // user -> [timestamps]
 let chatMessages = [];       // [{id, user, text, ts}]
 let nextChatId = 0;
+let modChatMessages = [];    // [{id, user, role, text, ts, world}]
+let nextModChatId = 0;
 const dmThreads = new Map(); // 'a|b' (lower sorted) -> [{id, from, to, text, ts}]
 let nextDmId = 0;
 const dmRates = new Map();   // user -> [timestamps]
@@ -279,6 +284,78 @@ function saveChat() {
 	const tmp = CHAT_FILE + '.tmp';
 	fs.writeFileSync(tmp, JSON.stringify(blob, null, 1), { mode: 0o600 });
 	fs.renameSync(tmp, CHAT_FILE);
+}
+
+function writeModChatNotify(msg) {
+	if (!MODCHAT_NOTIFY_FILE || !msg) return;
+	const cleanField = (s) => String(s || '').replace(/[\t\r\n]/g, ' ').trim();
+	const line = String(msg.id | 0) + '\t' + cleanField(msg.world) + '\t' +
+		cleanField(msg.user) + '\t' + cleanField(msg.text) + '\n';
+	try {
+		const tmp = MODCHAT_NOTIFY_FILE + '.tmp';
+		fs.writeFileSync(tmp, line, { mode: 0o644 });
+		fs.renameSync(tmp, MODCHAT_NOTIFY_FILE);
+	} catch (e) {
+		console.log('could not write modchat notify: %s', e.message);
+	}
+}
+
+function loadModChat() {
+	let blob;
+	try {
+		blob = JSON.parse(fs.readFileSync(MODCHAT_FILE, 'utf8'));
+	} catch (e) {
+		return;
+	}
+	const list = Array.isArray(blob.messages) ? blob.messages : [];
+	modChatMessages = [];
+	let maxId = Number(blob.nextId) || 0;
+	for (const m of list.slice(-MAX_MODCHAT)) {
+		if (!m || typeof m.user !== 'string' || typeof m.text !== 'string') continue;
+		const id = Number(m.id) || (++maxId);
+		if (id > maxId) maxId = id;
+		const role = (m.role === 'owner' || m.role === 'mod' || m.role === 'turing') ? m.role : 'mod';
+		modChatMessages.push({
+			id: id,
+			user: m.user.slice(0, 24),
+			role: role,
+			text: m.text.slice(0, 500),
+			ts: Number(m.ts) || 0,
+			world: typeof m.world === 'string' ? m.world.slice(0, 40) : ''
+		});
+	}
+	nextModChatId = maxId;
+	if (modChatMessages.length) {
+		console.log('loaded %d modchat message(s)', modChatMessages.length);
+		writeModChatNotify(modChatMessages[modChatMessages.length - 1]);
+	}
+}
+
+function saveModChat() {
+	const blob = { nextId: nextModChatId, messages: modChatMessages };
+	const tmp = MODCHAT_FILE + '.tmp';
+	fs.writeFileSync(tmp, JSON.stringify(blob, null, 1), { mode: 0o600 });
+	fs.renameSync(tmp, MODCHAT_FILE);
+}
+
+function appendModChat(user, role, rawText, worldId) {
+	const maxLen = (role === 'turing') ? 500 : 320;
+	const text = String(rawText || '').replace(/[\x00-\x1f\x7f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, maxLen);
+	if (!text) return null;
+	const msg = {
+		id: ++nextModChatId,
+		user: String(user || 'Staff').slice(0, 24),
+		role: role,
+		text: text,
+		ts: Date.now(),
+		world: String(worldId || '').slice(0, 40)
+	};
+	modChatMessages.push(msg);
+	if (modChatMessages.length > MAX_MODCHAT) modChatMessages.splice(0, modChatMessages.length - MAX_MODCHAT);
+	try { saveModChat(); } catch (e) { console.log('modchat save failed: %s', e.message); }
+	writeModChatNotify(msg);
+	console.log('modchat #%d [%s/%s]: %s', msg.id, msg.user, msg.role, msg.text);
+	return msg;
 }
 
 function dmKeyFor(a, b) {
@@ -867,6 +944,22 @@ function relay(stream, entry) {
 				continue;
 			}
 
+			if (line.startsWith('[MODCHAT_CMD] ')) {
+				const rest = line.slice(14).trim();
+				const sp = rest.indexOf(' ');
+				if (sp > 0) {
+					const who = rest.slice(0, sp).trim();
+					const msgText = rest.slice(sp + 1).trim();
+					const isOwn = isOwnerAccount(who);
+					const isMd = isModeratorAccount(who);
+					if ((isOwn || isMd) && msgText) {
+						const acc = findAccountByLower(who);
+						appendModChat(acc ? acc.user : who, isOwn ? 'owner' : 'mod', msgText, entry.id);
+					}
+				}
+				continue;
+			}
+
 			const pidx = line.indexOf('[PLAYERS]');
 			if (pidx >= 0) {
 				const raw = line.slice(pidx + 9).trim();
@@ -1029,7 +1122,7 @@ function send(res, code, body) {
 		'content-type': 'application/json',
 		'content-length': payload.length,
 		'access-control-allow-origin': '*',
-		'access-control-allow-headers': 'content-type, x-mcpe-token',
+		'access-control-allow-headers': 'content-type, x-mcpe-token, x-mcpe-operator-key',
 		'cache-control': 'no-store'
 	});
 	res.end(payload);
@@ -1064,6 +1157,16 @@ const server = http.createServer((req, res) => {
 		if (q >= 0) {
 			const t = new URLSearchParams(req.url.slice(q + 1)).get('token');
 			if (t) return t;
+		}
+		return '';
+	};
+	const reqOpKey = () => {
+		const h = req.headers['x-mcpe-operator-key'];
+		if (typeof h === 'string' && h.trim()) return h.trim();
+		const q = (req.url || '').indexOf('?');
+		if (q >= 0) {
+			const k = new URLSearchParams(req.url.slice(q + 1)).get('key');
+			if (k) return k;
 		}
 		return '';
 	};
@@ -1208,6 +1311,7 @@ const server = http.createServer((req, res) => {
 			dmThreads: dmSum.threads,
 			admin: viewerAcc ? isOwnerAccount(viewerAcc.user) : false,
 			moderator: viewerAcc ? isModeratorAccount(viewerAcc.user) : false,
+			latestModChatId: (viewerAcc && (isOwnerAccount(viewerAcc.user) || isModeratorAccount(viewerAcc.user))) ? nextModChatId : 0,
 			clientBuild: clientBuild,
 			updateNotice: activeNotice
 		});
@@ -1302,6 +1406,48 @@ const server = http.createServer((req, res) => {
 				hasCustom: hasCustomSkinFile(key)
 			});
 		}, MAX_SKIN_BODY);
+	}
+
+	if (route === '/modchat' && req.method === 'GET') {
+		const isOp = !!(OPERATOR_KEY && reqOpKey() === OPERATOR_KEY);
+		const viewerAcc = isOp ? null : accountFor(reqToken());
+		const isStaff = isOp || (viewerAcc && (isOwnerAccount(viewerAcc.user) || isModeratorAccount(viewerAcc.user)));
+		if (!isStaff) return send(res, 403, { error: 'Moderators only' });
+		if (viewerAcc) touchPresence(viewerAcc);
+		const qIdx = (req.url || '').indexOf('?');
+		let since = 0;
+		if (qIdx >= 0) {
+			const params = new URLSearchParams(req.url.slice(qIdx + 1));
+			since = Math.max(0, Number(params.get('since') || 0) || 0);
+		}
+		const out = since > 0 ? modChatMessages.filter((m) => m.id > since) : modChatMessages.slice(-120);
+		return send(res, 200, {
+			messages: out,
+			latestId: nextModChatId
+		});
+	}
+
+	if (route === '/modchat' && req.method === 'POST') {
+		return readBody(req, (body) => {
+			if (body === undefined) return send(res, 413, { error: 'body too large' });
+			if (!body) return send(res, 400, { error: 'bad json' });
+			const opKey = String(body.key || reqOpKey() || '');
+			const isOp = !!(OPERATOR_KEY && opKey === OPERATOR_KEY);
+			if (isOp) {
+				const sender = (typeof body.user === 'string' && body.user.trim()) ? body.user.trim().slice(0, 24) : 'Turing';
+				const msg = appendModChat(sender, 'turing', body.text, '');
+				if (!msg) return send(res, 400, { error: 'Message is empty' });
+				return send(res, 200, { ok: true, message: msg, latestId: nextModChatId });
+			}
+			const account = accountFor(body.token || reqToken());
+			if (!account) return send(res, 401, { error: 'Sign in first' });
+			const isOwn = isOwnerAccount(account.user);
+			const isMd = isModeratorAccount(account.user);
+			if (!isOwn && !isMd) return send(res, 403, { error: 'Moderators only' });
+			const msg = appendModChat(account.user, isOwn ? 'owner' : 'mod', body.text, '');
+			if (!msg) return send(res, 400, { error: 'Message is empty' });
+			return send(res, 200, { ok: true, message: msg, latestId: nextModChatId });
+		});
 	}
 
 	if (route === '/chat' && req.method === 'GET') {
@@ -1429,6 +1575,13 @@ const server = http.createServer((req, res) => {
 				}
 			}
 			if (text.startsWith('/') && (isOwnerAccount(account.user) || isModeratorAccount(account.user))) {
+				const tm = text.match(/^\/(?:turing|modchat)\s+(.+)$/i);
+				if (tm) {
+					const isOwn = isOwnerAccount(account.user);
+					const mc = appendModChat(account.user, isOwn ? 'owner' : 'mod', tm[1], '');
+					if (!mc) return send(res, 400, { error: 'Message is empty' });
+					return send(res, 200, { ok: true, notice: 'Sent to Mods + Turing chat', latestId: nextChatId });
+				}
 				const m = text.match(/^\/(mod|unmod|ban|unban)\s+(.+)$/i);
 				if (m) {
 					const out = applyModeration(account.user, m[1], m[2]);
@@ -1863,6 +2016,7 @@ function restore() {
 loadAccounts();
 writeModerationFile();
 loadChat();
+loadModChat();
 loadDms();
 restore();
 publish();

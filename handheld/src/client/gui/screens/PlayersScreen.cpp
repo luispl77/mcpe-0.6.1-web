@@ -319,6 +319,26 @@ void PlayersScreen::removed()
 	tChatInput.loseFocus(minecraft);
 }
 
+void PlayersScreen::openModChat()
+{
+	if (!_isOwner && !_isModerator) return;
+	_dmPeer = "#mods";
+	_lastChatRaw.clear();
+	_chatMessages.clear();
+	_chatLines.clear();
+	_chatScroll = 0.0f;
+	_chatScrollVel = 0.0f;
+	tChatInput.maxLength = 300;
+	tChatInput.placeholder = "Message Mods & Turing...";
+	if (minecraft) {
+		minecraft->platform()->closeDm();
+		minecraft->platform()->markModChatSeen();
+	}
+	setTab(2);
+	setupPositions();
+	refreshChat();
+}
+
 void PlayersScreen::openDmWith(const std::string& peer)
 {
 	if (peer.empty()) return;
@@ -332,6 +352,7 @@ void PlayersScreen::openDmWith(const std::string& peer)
 	_chatLines.clear();
 	_chatScroll = 0.0f;
 	_chatScrollVel = 0.0f;
+	tChatInput.maxLength = 160;
 	tChatInput.placeholder = "Message " + peer + "...";
 	if (minecraft) minecraft->platform()->openDm(peer);
 	setTab(2);
@@ -349,6 +370,7 @@ void PlayersScreen::closeDmConversation()
 	_chatLines.clear();
 	_chatScroll = 0.0f;
 	_chatScrollVel = 0.0f;
+	tChatInput.maxLength = 160;
 	tChatInput.placeholder = "Message everyone...";
 	if (minecraft) {
 		minecraft->platform()->closeDm();
@@ -406,9 +428,13 @@ void PlayersScreen::setTab(int tab)
 		} else {
 			tChatInput.loseFocus(minecraft);
 		}
-		if (minecraft && !inDm) minecraft->platform()->markLobbyChatSeen();
+		if (minecraft) {
+			if (isModChat()) minecraft->platform()->markModChatSeen();
+			else if (!inDm)  minecraft->platform()->markLobbyChatSeen();
+		}
 		_chatScroll = 0.0f;
-		tChatInput.placeholder = inDm ? ("Message " + _dmPeer + "...") : "Message everyone...";
+		tChatInput.maxLength = isModChat() ? 300 : 160;
+		tChatInput.placeholder = isModChat() ? "Message Mods & Turing..." : (inDm ? ("Message " + _dmPeer + "...") : "Message everyone...");
 		refreshDmThreads();
 		rebuildDmChips();
 		refreshChat();
@@ -866,7 +892,7 @@ void PlayersScreen::rebuildDmChips()
 {
 	_dmChips.clear();
 	if (!minecraft || !font) return;
-	if (_dmPeer.empty() && _dmThreads.empty()) return;
+	if (!_isOwner && !_isModerator && _dmPeer.empty() && _dmThreads.empty()) return;
 
 	const bool compact = (height < 115);
 	const int px0 = 4;
@@ -894,10 +920,26 @@ void PlayersScreen::rebuildDmChips()
 	_dmChips.push_back(g);
 	cx += g.w + 3;
 
+	// Chip 1 (staff only): Mods + Turing channel
+	if (_isOwner || _isModerator) {
+		DmHeaderChip mc;
+		mc.peer = "#mods";
+		mc.active = isModChat();
+		int unreadM = mc.active ? 0 : minecraft->platform()->socialUnreadModChatCount();
+		mc.unread = (unreadM > 0);
+		mc.label = mc.unread ? "Mods*" : "Mods";
+		mc.w = font->width(mc.label) + 8;
+		mc.h = chipH;
+		mc.x = cx;
+		mc.y = chipY;
+		_dmChips.push_back(mc);
+		cx += mc.w + 3;
+	}
+
 	// Build ordered peer list: active _dmPeer first (if any), then recent threads
 	std::vector<std::string> peers;
 	std::vector<bool> unreads;
-	if (!_dmPeer.empty()) {
+	if (!_dmPeer.empty() && !isModChat()) {
 		peers.push_back(_dmPeer);
 		unreads.push_back(false);
 	}
@@ -928,9 +970,11 @@ void PlayersScreen::rebuildDmChips()
 
 void PlayersScreen::refreshChat()
 {
-	const bool inDm = !_dmPeer.empty();
-	std::string raw = inDm ? minecraft->platform()->dmMessageRecords()
-	                       : minecraft->platform()->lobbyChatRecords();
+	const bool modCh = isModChat();
+	const bool inDm = !_dmPeer.empty() && !modCh;
+	std::string raw = modCh ? minecraft->platform()->modChatRecords()
+	                        : (inDm ? minecraft->platform()->dmMessageRecords()
+	                                : minecraft->platform()->lobbyChatRecords());
 
 	int status = minecraft->platform()->lobbyChatSendStatus();
 	if (status != _lastSendStatus) {
@@ -990,7 +1034,13 @@ void PlayersScreen::refreshChat()
 				m.moderator = false;
 			} else {
 				m.text = line.substr(t4 + 1, t5 - t4 - 1);
-				m.moderator = line.substr(t5 + 1) == "1";
+				std::string::size_type t6 = line.find('\t', t5 + 1);
+				if (t6 == std::string::npos) {
+					m.moderator = line.substr(t5 + 1) == "1";
+				} else {
+					m.moderator = line.substr(t5 + 1, t6 - t5 - 1) == "1";
+					m.role = line.substr(t6 + 1);
+				}
 			}
 			_chatMessages.push_back(m);
 		}
@@ -1021,8 +1071,9 @@ void PlayersScreen::refreshChat()
 			int lh = (height < 115) ? 10 : 11;
 			_chatScroll += (float)((int)_chatLines.size() - prevLineCount) * (float)lh;
 		}
-		if (_activeTab == 2 && !inDm) {
-			minecraft->platform()->markLobbyChatSeen();
+		if (_activeTab == 2) {
+			if (modCh) minecraft->platform()->markModChatSeen();
+			else if (!inDm) minecraft->platform()->markLobbyChatSeen();
 		}
 	}
 }
@@ -1035,19 +1086,22 @@ void PlayersScreen::rebuildChatLines()
 	int availW = width - 24;
 	if (availW < 80) availW = 80;
 	_lastWrapWidth = availW;
-	const bool inDm = !_dmPeer.empty();
+	const bool modCh = isModChat();
+	const bool inDm = !_dmPeer.empty() && !modCh;
 
 	for (unsigned int i = 0; i < _chatMessages.size(); ++i) {
 		const LobbyChatMessage& m = _chatMessages[i];
 		const bool isSelf = !_accountName.empty() && ChatMentions::equalsIgnoreCase(m.user, _accountName);
-		const bool isOwner = ChatMentions::isOwnerName(m.user);
-		const bool isMod = !isOwner && m.moderator;
+		const bool isTuring = (m.role == "turing") || (modCh && ChatMentions::equalsIgnoreCase(m.user, "Turing"));
+		const bool isOwner = !isTuring && ChatMentions::isOwnerName(m.user);
+		const bool isMod = !isTuring && !isOwner && m.moderator;
 		const bool mentionsSelf = !inDm && !_accountName.empty() && !isSelf && ChatMentions::containsMentionOf(m.text, _accountName);
 		std::string prefix = (inDm && isSelf) ? "You: " : (m.user + ": ");
-		unsigned int userColor = isSelf ? 0xff80ff80
+		unsigned int userColor = isTuring ? 0xffc888ff
+		                       : (isSelf ? 0xff80ff80
 		                       : (isOwner ? 0xffffe040
 		                       : (isMod ? 0xff55ddff
-		                       : (m.online ? 0xffffd860 : 0xffb8b8b8)));
+		                       : (m.online ? 0xffffd860 : 0xffb8b8b8))));
 		std::string age = formatRelativeAge(m.tsSec);
 		int ageReserve = age.empty() ? 0 : (font->width(age) + 8);
 
@@ -1112,7 +1166,9 @@ void PlayersScreen::submitChat()
 	text = text.substr(a, b - a + 1);
 	if (text.empty()) return;
 
-	if (!_dmPeer.empty()) {
+	if (isModChat()) {
+		minecraft->platform()->sendModChat(text);
+	} else if (!_dmPeer.empty()) {
 		minecraft->platform()->sendDm(_dmPeer, text);
 	} else {
 		minecraft->platform()->sendLobbyChat(text);
@@ -1204,7 +1260,7 @@ void PlayersScreen::tick()
 			_isModerator = nowMod;
 			bAccount.msg = _accountName.empty() ? "Sign in" : _accountName;
 			if (playersList) playersList->selfName = _accountName;
-			if (_accountName.empty() && !_dmPeer.empty()) {
+			if ((_accountName.empty() && !_dmPeer.empty()) || (isModChat() && !_isOwner && !_isModerator)) {
 				_dmPeer.clear();
 				minecraft->platform()->closeDm();
 			}
@@ -1256,8 +1312,9 @@ void PlayersScreen::tick()
 	bTabPlayers.msg = buf;
 
 	int unreadG = (_activeTab == 2 && _dmPeer.empty()) ? 0 : minecraft->platform()->socialUnreadGlobalChatCount();
+	int unreadM = (_activeTab == 2 && isModChat()) ? 0 : minecraft->platform()->socialUnreadModChatCount();
 	int unreadD = minecraft->platform()->socialUnreadDmCount();
-	int unread = unreadG + unreadD;
+	int unread = unreadG + unreadM + unreadD;
 	if (unread > 9)
 		snprintf(buf, sizeof(buf), "Chat (9+)");
 	else if (unread > 0)
@@ -1281,6 +1338,8 @@ void PlayersScreen::mouseClicked(int x, int y, int buttonNum)
 					minecraft->soundEngine->playUI("random.click", 1, 1);
 				if (c.peer.empty()) {
 					closeDmConversation();
+				} else if (c.peer == "#mods") {
+					openModChat();
 				} else {
 					openDmWith(c.peer);
 				}
@@ -1512,7 +1571,8 @@ void PlayersScreen::renderChatPanel(int xm, int ym)
 	if (dt > 0.1f) dt = 0.1f;
 
 	const bool compact = (height < 115);
-	const bool inDm = !_dmPeer.empty();
+	const bool modCh = isModChat();
+	const bool inDm = !_dmPeer.empty() && !modCh;
 	const int px0 = 4;
 	const int py0 = compact ? 19 : 26;
 	const int px1 = width - 4;
@@ -1583,12 +1643,13 @@ void PlayersScreen::renderChatPanel(int xm, int ym)
 		for (unsigned int i = 0; i < _dmChips.size(); ++i) {
 			const DmHeaderChip& c = _dmChips[i];
 			bool hov = (xm >= c.x && ym >= c.y && xm < c.x + c.w && ym < c.y + c.h);
-			unsigned int border = c.active ? (c.peer.empty() ? 0xffffd84d : 0xff55ffff)
-			                    : (c.unread ? 0xff55dddd : (hov ? 0xff888888 : 0xff4a4a4a));
-			unsigned int bg     = c.active ? (c.peer.empty() ? 0xff343020 : 0xff163238)
+			bool isModsChip = (c.peer == "#mods");
+			unsigned int border = c.active ? (isModsChip ? 0xffc888ff : (c.peer.empty() ? 0xffffd84d : 0xff55ffff))
+			                    : (c.unread ? (isModsChip ? 0xffc077ff : 0xff55dddd) : (hov ? 0xff888888 : 0xff4a4a4a));
+			unsigned int bg     = c.active ? (isModsChip ? 0xff281838 : (c.peer.empty() ? 0xff343020 : 0xff163238))
 			                    : (hov ? 0xff333333 : 0xff222222);
-			unsigned int txtCol = c.active ? (c.peer.empty() ? 0xffffe060 : 0xff77ffff)
-			                    : (c.unread ? 0xff66ffff : 0xffcccccc);
+			unsigned int txtCol = c.active ? (isModsChip ? 0xffdcb0ff : (c.peer.empty() ? 0xffffe060 : 0xff77ffff))
+			                    : (c.unread ? (isModsChip ? 0xffd090ff : 0xff66ffff) : 0xffcccccc);
 			fill(c.x, c.y, c.x + c.w, c.y + c.h, border);
 			fill(c.x + 1, c.y + 1, c.x + c.w - 1, c.y + c.h - 1, bg);
 			drawString(font, c.label, c.x + 4, c.y + (compact ? 1 : 2), txtCol);
@@ -1597,7 +1658,11 @@ void PlayersScreen::renderChatPanel(int xm, int ym)
 
 	// Right-aligned live status
 	char obuf[32];
-	if (inDm) {
+	if (modCh) {
+		const char* lbl = compact ? "Turing" : "Mods + Turing";
+		int ow = font->width(lbl);
+		drawString(font, lbl, px1 - 6 - ow, hdrY, 0xffc888ff);
+	} else if (inDm) {
 		bool peerOn = false;
 		for (unsigned int i = 0; i < _dmThreads.size(); ++i) {
 			if (ChatMentions::equalsIgnoreCase(_dmThreads[i].peer, _dmPeer)) {
@@ -1628,7 +1693,8 @@ void PlayersScreen::renderChatPanel(int xm, int ym)
 	fill(px0 + 2, py0 + headerH - 1, px1 - 2, py0 + headerH, 0x60ffffff);
 
 	if (_chatLines.empty()) {
-		std::string emptyMsg = inDm ? ("Direct messages with " + _dmPeer + ". Say hi!") : "No messages yet. Say hi!";
+		std::string emptyMsg = modCh ? "Mods & Turing chat. Suggest fixes or 0.6.1 tweaks!"
+		                     : (inDm ? ("Direct messages with " + _dmPeer + ". Say hi!") : "No messages yet. Say hi!");
 		drawCenteredString(font, emptyMsg, width / 2, (listTop + listBot) / 2 - 4, 0xff999999);
 	} else {
 		float startYf = (totalH < viewH) ? (float)(listTop + 2) : ((float)(listBot - totalH) + _chatScroll);

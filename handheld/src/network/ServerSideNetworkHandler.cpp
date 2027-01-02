@@ -31,7 +31,11 @@ ServerSideNetworkHandler::ServerSideNetworkHandler(Minecraft* minecraft, IRakNet
 	_chatHistoryLoaded(false),
 	_moderationMtime(-1),
 	_moderationSize(-1),
-	_moderationIno(-1)
+	_moderationIno(-1),
+	_modNotifyMtime(-1),
+	_modNotifySize(-1),
+	_modNotifyIno(-1),
+	_lastModNotifyId(0)
 {
 	allowIncomingConnections(false);
 	rakPeer = raknetInstance->getPeer();
@@ -280,7 +284,14 @@ void ServerSideNetworkHandler::setModerationFile(const std::string& path)
 	_moderationMtime = -1;
 	_moderationSize = -1;
 	_moderationIno = -1;
+	size_t slash = path.find_last_of('/');
+	_modNotifyFile = (slash == std::string::npos) ? "modchat_notify.txt" : (path.substr(0, slash + 1) + "modchat_notify.txt");
+	_modNotifyMtime = -1;
+	_modNotifySize = -1;
+	_modNotifyIno = -1;
+	_lastModNotifyId = 0;
 	pollModerationFile(true);
+	pollModChatNotify(true);
 }
 
 bool ServerSideNetworkHandler::isModeratorName(const std::string& name) const
@@ -338,6 +349,7 @@ void ServerSideNetworkHandler::pollModerationFile(bool force)
 	long long mtime = (long long)st.st_mtime;
 	long long sz = (long long)st.st_size;
 	long long ino = (long long)st.st_ino;
+	if (!force) pollModChatNotify(false);
 	if (!force && mtime == _moderationMtime && sz == _moderationSize && ino == _moderationIno) return;
 	_moderationMtime = mtime;
 	_moderationSize = sz;
@@ -361,6 +373,79 @@ void ServerSideNetworkHandler::pollModerationFile(bool force)
 	_bannedPlayers.swap(nextBans);
 	LOGI("[MOD] Loaded moderation file: %u mods, %u bans\n", (unsigned)_moderators.size(), (unsigned)_bannedPlayers.size());
 	kickBannedPlayers();
+}
+
+void ServerSideNetworkHandler::pollModChatNotify(bool initOnly)
+{
+	if (_modNotifyFile.empty()) return;
+	struct stat st;
+	if (stat(_modNotifyFile.c_str(), &st) != 0) return;
+	long long mtime = (long long)st.st_mtime;
+	long long sz = (long long)st.st_size;
+	long long ino = (long long)st.st_ino;
+	if (!initOnly && mtime == _modNotifyMtime && sz == _modNotifySize && ino == _modNotifyIno) return;
+	_modNotifyMtime = mtime;
+	_modNotifySize = sz;
+	_modNotifyIno = ino;
+
+	FILE* f = fopen(_modNotifyFile.c_str(), "rb");
+	if (!f) return;
+	char lineBuf[2048];
+	std::string line;
+	if (fgets(lineBuf, sizeof(lineBuf), f)) line = trimServer(lineBuf);
+	fclose(f);
+	if (line.empty()) return;
+
+	size_t t1 = line.find('\t');
+	if (t1 == std::string::npos) return;
+	size_t t2 = line.find('\t', t1 + 1);
+	if (t2 == std::string::npos) return;
+	size_t t3 = line.find('\t', t2 + 1);
+	if (t3 == std::string::npos) return;
+
+	int id = atoi(line.substr(0, t1).c_str());
+	if (id <= 0) return;
+	if (initOnly) {
+		_lastModNotifyId = id;
+		return;
+	}
+	if (id <= _lastModNotifyId) return;
+	_lastModNotifyId = id;
+	if (!level || !rakPeer) return;
+
+	std::string sender = line.substr(t2 + 1, t3 - t2 - 1);
+	std::string body   = line.substr(t3 + 1);
+	if (sender.empty() || body.empty()) return;
+
+	// Split long replies into <=100-char lines so MCPE HUD chat never clips them
+	std::string full = "[Mods] " + sender + ": " + body;
+	std::vector<std::string> chunks;
+	size_t pos = 0;
+	while (pos < full.size() && chunks.size() < 6) {
+		size_t rem = full.size() - pos;
+		if (rem <= 100) {
+			chunks.push_back(full.substr(pos));
+			break;
+		}
+		size_t cut = 100;
+		size_t sp = full.rfind(' ', pos + cut);
+		if (sp != std::string::npos && sp > pos + 20) cut = sp - pos;
+		chunks.push_back(full.substr(pos, cut));
+		pos += cut;
+		while (pos < full.size() && full[pos] == ' ') ++pos;
+	}
+
+	for (unsigned int i = 0; i < level->players.size(); ++i) {
+		Player* p = level->players[i];
+		if (!p || p->removed) continue;
+		if (!isOwnerNameServer(p->name) && !isModeratorName(p->name)) continue;
+		for (unsigned int c = 0; c < chunks.size(); ++c) {
+			RakNet::BitStream bs;
+			MessagePacket pkt(chunks[c].c_str());
+			pkt.write(&bs);
+			rakPeer->Send(&bs, HIGH_PRIORITY, RELIABLE_ORDERED, 0, p->owner, false);
+		}
+	}
 }
 
 static bool equalsIgnoreCaseServer(const std::string& a, const std::string& b)
@@ -742,9 +827,9 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, MessageP
 		if (verb.empty() || equalsIgnoreCaseServer(verb, "help")) {
 			std::string h;
 			if (isOwner)
-				h = "Commands: /give /tp /spawn /top /time /day /night /pos /list /kick /ban /unban /mod /unmod /say";
+				h = "Commands: /turing /give /tp /spawn /top /time /day /night /pos /list /kick /ban /unban /mod /unmod /say";
 			else if (isMod)
-				h = "Commands: /give /tp /spawn /top /time /day /night /pos /list /kick /ban /unban /say";
+				h = "Commands: /turing /give /tp /spawn /top /time /day /night /pos /list /kick /ban /unban /say";
 			else if (isCreative)
 				h = "Creative commands: /tp <player|x y z> /spawn /top /time <day|night> /pos /list";
 			else
@@ -1025,6 +1110,16 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, MessageP
 			}
 			LOGI("[GIVE] %s -> %s item=%d aux=%d count=%d inv=%d drop=%d\n",
 				player->name.c_str(), target->name.c_str(), itemId, itemAux, totalCount, addedToInv, droppedAtFeet);
+			return;
+		}
+		if ((isOwner || isMod) && (equalsIgnoreCaseServer(verb, "turing") || equalsIgnoreCaseServer(verb, "modchat"))) {
+			if (rest.empty()) {
+				sendPrivateServerMsg(rakPeer, source, "Usage: /turing <message>");
+				return;
+			}
+			printf("\n[MODCHAT_CMD] %s %s\n", player->name.c_str(), rest.c_str());
+			fflush(stdout);
+			sendPrivateServerMsg(rakPeer, source, "Sent to Mods + Turing chat");
 			return;
 		}
 		if ((isOwner || isMod) && equalsIgnoreCaseServer(verb, "say")) {

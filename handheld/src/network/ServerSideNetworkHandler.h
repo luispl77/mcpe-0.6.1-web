@@ -69,6 +69,7 @@ public:
 	void displayGameMessage(const std::string& message);
 	void setModerationFile(const std::string& path);
 	void pollModerationFile(bool force = false);
+	void pollModChatNotify(bool initOnly = false);
 	bool isModeratorName(const std::string& name) const;
 	bool isBannedName(const std::string& name) const;
 private:
@@ -98,6 +99,11 @@ private:
 	long long _moderationMtime;
 	long long _moderationSize;
 	long long _moderationIno;
+	std::string _modNotifyFile;
+	long long _modNotifyMtime;
+	long long _modNotifySize;
+	long long _modNotifyIno;
+	int _lastModNotifyId;
 	std::set<std::string> _moderators;
 	std::set<std::string> _bannedPlayers;
 };

@@ -100,6 +100,7 @@ public:
 	int socialUnreadGlobalChatCount();
 	int socialPendingFriendCount();
 	int socialUnreadDmCount();
+	int socialUnreadModChatCount();
 
 	void startLobbyChat();
 	void stopLobbyChat();
@@ -115,6 +116,9 @@ public:
 	std::string activeDmPeer();
 	std::string dmMessageRecords();
 	void sendDm(const std::string& peer, const std::string& text);
+	void markModChatSeen();
+	std::string modChatRecords();
+	void sendModChat(const std::string& text);
 
 	std::string selectedSkin();
 	bool hasCustomSkin();

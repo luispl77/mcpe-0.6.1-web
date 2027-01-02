@@ -218,6 +218,7 @@ void ChatScreen::updateMentionChips()
 				{ "pos",    false, false, false, false },
 				{ "list",   false, false, false, false },
 				{ "help",   false, false, false, false },
+				{ "turing", true,  false, true,  false },
 				{ "give",   true,  false, true,  false },
 				{ "kick",   true,  false, true,  false },
 				{ "ban",    true,  false, true,  false },

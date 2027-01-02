@@ -2325,6 +2325,7 @@
 
     function forget() {
       me = ''; tok = ''; isAdminFlag = false; isModFlag = false; mine = []; minedAt = 0; lastSyncedSettings = '';
+      modChatMessages = []; socialSummary.latestModChatId = 0;
       if (settingsSyncTimer) { clearTimeout(settingsSyncTimer); settingsSyncTimer = null; }
       try { localStorage.removeItem(ACCOUNT_KEY); } catch (e) {}
       triggerOptionsReload();
@@ -2495,18 +2496,22 @@
     };
 
     // Social summary (Home screen badge) + Global Lobby Chat + Direct Messages.
-    var SEEN_CHAT_KEY = 'mcpe.chat.seenId';
-    var SEEN_DM_KEY   = 'mcpe.dm.seenByPeer';
+    var SEEN_CHAT_KEY    = 'mcpe.chat.seenId';
+    var SEEN_MODCHAT_KEY = 'mcpe.modchat.seenId';
+    var SEEN_DM_KEY      = 'mcpe.dm.seenByPeer';
     var seenChatId = 0;
     try { seenChatId = Math.max(0, Number(localStorage.getItem(SEEN_CHAT_KEY) || 0) || 0); } catch (e) {}
+    var seenModChatId = 0;
+    try { seenModChatId = Math.max(0, Number(localStorage.getItem(SEEN_MODCHAT_KEY) || 0) || 0); } catch (e) {}
     var seenDmMap = {};
     try {
       var rawDmSeen = JSON.parse(localStorage.getItem(SEEN_DM_KEY) || '{}');
       if (rawDmSeen && typeof rawDmSeen === 'object') seenDmMap = rawDmSeen;
     } catch (e) {}
-    var socialSummary = { onlineCount: 0, totalAccounts: 0, latestChatId: 0, pendingFriendRequests: 0, latestIncomingDmId: 0 };
+    var socialSummary = { onlineCount: 0, totalAccounts: 0, latestChatId: 0, latestModChatId: 0, pendingFriendRequests: 0, latestIncomingDmId: 0 };
     var summaryPoll = null;
     var chatMessages = [];
+    var modChatMessages = [];
     var chatOnlineSet = {};
     var chatModSet = {};
     var dmThreads = [];
@@ -2522,6 +2527,13 @@
       if (id > seenChatId) {
         seenChatId = id;
         try { localStorage.setItem(SEEN_CHAT_KEY, String(seenChatId)); } catch (e) {}
+      }
+    }
+
+    function saveSeenModChat(id) {
+      if (id > seenModChatId) {
+        seenModChatId = id;
+        try { localStorage.setItem(SEEN_MODCHAT_KEY, String(seenModChatId)); } catch (e) {}
       }
     }
 
@@ -2614,6 +2626,13 @@
           if (tok) {
             if (typeof d.admin === 'boolean') isAdminFlag = d.admin;
             if (typeof d.moderator === 'boolean') isModFlag = d.moderator;
+            if (isAdminFlag || isModFlag) {
+              socialSummary.latestModChatId = Math.max(socialSummary.latestModChatId, Number(d.latestModChatId) || 0);
+            } else {
+              socialSummary.latestModChatId = 0;
+            }
+          } else {
+            socialSummary.latestModChatId = 0;
           }
           if (d.updateNotice && Number(d.updateNotice.reloadAt) > 0) {
             var sNow = Number(d.updateNotice.serverNow) || Date.now();
@@ -2695,7 +2714,20 @@
       if (tok) {
         refreshDmThreads();
         if (dmPeer) refreshDmMessages();
+        if (isAdminFlag || isModFlag || (me && me.toLowerCase() === 'luis')) refreshModChat();
       }
+    }
+
+    function refreshModChat() {
+      if (!url || !tok) { modChatMessages = []; return; }
+      fetch(url + '/modchat', { cache: 'no-store', headers: authHeaders() })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (d) {
+          if (!d) return;
+          if (Array.isArray(d.messages)) modChatMessages = d.messages;
+          socialSummary.latestModChatId = Math.max(socialSummary.latestModChatId, Number(d.latestId) || 0);
+        })
+        .catch(function () {});
     }
 
     window.mcpeSocial = {
@@ -2730,10 +2762,16 @@
       unreadDmCount: function () {
         return unreadDmThreadCount() | 0;
       },
+      unreadModChatCount: function () {
+        if (!tok || (!isAdminFlag && !isModFlag && (!me || me.toLowerCase() !== 'luis'))) return 0;
+        var diff = (socialSummary.latestModChatId | 0) - (seenModChatId | 0);
+        return diff > 0 ? diff : 0;
+      },
       unreadChatCount: function () {
         var g = (socialSummary.latestChatId | 0) - (seenChatId | 0);
         if (g < 0) g = 0;
-        return g + (unreadDmThreadCount() | 0) + (tok ? (socialSummary.pendingFriendRequests | 0) : 0);
+        var m = this.unreadModChatCount() | 0;
+        return g + m + (unreadDmThreadCount() | 0) + (tok ? (socialSummary.pendingFriendRequests | 0) : 0);
       },
       startChat: function () {
         if (chatPoll) return;
@@ -2877,6 +2915,55 @@
           chatSendError = '';
           chatSendNotice = '';
           refreshDmThreads();
+        }).catch(function () {
+          chatSendStatus = 3;
+          chatSendError = 'Network error';
+        });
+      },
+      markModChatSeen: function () {
+        if (socialSummary.latestModChatId > seenModChatId) saveSeenModChat(socialSummary.latestModChatId);
+        refreshModChat();
+      },
+      modChatRecords: function () {
+        if (!tok) return '';
+        return modChatMessages.map(function (m) {
+          var u = String(m.user || '').replace(/[\t\r\n]/g, ' ');
+          var t = String(m.text || '').replace(/[\t\r\n]/g, ' ');
+          var sec = Math.floor((Number(m.ts) || 0) / 1000);
+          var role = String(m.role || 'mod');
+          var on = (role === 'turing' || chatOnlineSet[u.toLowerCase()]) ? 1 : 0;
+          var isMod = (role === 'mod' || chatModSet[u.toLowerCase()]) ? 1 : 0;
+          return (m.id | 0) + '\t' + u + '\t' + sec + '\t' + on + '\t' + t + '\t' + isMod + '\t' + role;
+        }).join('\n');
+      },
+      sendModChat: function (text) {
+        if (!url) { chatSendStatus = 3; chatSendError = 'Chat unavailable'; return; }
+        if (!tok) { chatSendStatus = 3; chatSendError = 'Sign in to chat'; return; }
+        chatSendStatus = 1;
+        chatSendError = '';
+        chatSendNotice = '';
+        fetch(url + '/modchat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token: tok, text: String(text || '') })
+        }).then(function (r) {
+          return r.json().catch(function () { return {}; }).then(function (body) { return { ok: r.ok, body: body }; });
+        }).then(function (out) {
+          if (!out.ok || !out.body.message) {
+            chatSendStatus = 3;
+            chatSendError = out.body.error || 'Could not send';
+            return;
+          }
+          var m = out.body.message;
+          var exists = false;
+          for (var i = 0; i < modChatMessages.length; i++) { if (modChatMessages[i].id === m.id) { exists = true; break; } }
+          if (!exists) modChatMessages.push(m);
+          if (modChatMessages.length > 150) modChatMessages.splice(0, modChatMessages.length - 150);
+          socialSummary.latestModChatId = Math.max(socialSummary.latestModChatId, m.id | 0);
+          saveSeenModChat(m.id | 0);
+          chatSendStatus = 2;
+          chatSendError = '';
+          chatSendNotice = '';
         }).catch(function () {
           chatSendStatus = 3;
           chatSendError = 'Network error';

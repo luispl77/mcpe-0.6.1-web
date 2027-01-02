@@ -30,6 +30,7 @@ struct LobbyChatMessage
 	long long tsSec;
 	bool online;
 	bool moderator;
+	std::string role;
 	std::string text;
 };
 
@@ -121,6 +122,8 @@ public:
 
 private:
 	void setTab(int tab);
+	bool isModChat() const { return _dmPeer == "#mods"; }
+	void openModChat();
 	void openDmWith(const std::string& peer);
 	void closeDmConversation();
 	void refreshPlayers();

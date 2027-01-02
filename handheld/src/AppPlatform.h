@@ -187,6 +187,7 @@ public:
 	virtual int socialUnreadGlobalChatCount() { return 0; }
 	virtual int socialPendingFriendCount() { return 0; }
 	virtual int socialUnreadDmCount() { return 0; }
+	virtual int socialUnreadModChatCount() { return 0; }
 
 	virtual void startLobbyChat() {}
 	virtual void stopLobbyChat() {}
@@ -202,6 +203,9 @@ public:
 	virtual std::string activeDmPeer() { return ""; }
 	virtual std::string dmMessageRecords() { return ""; }
 	virtual void sendDm(const std::string& peer, const std::string& text) {}
+	virtual void markModChatSeen() {}
+	virtual std::string modChatRecords() { return ""; }
+	virtual void sendModChat(const std::string& text) {}
 
 	virtual std::string getDateString(int s) { return ""; }
 	//virtual void createUserInputScreen(const char* types) {}

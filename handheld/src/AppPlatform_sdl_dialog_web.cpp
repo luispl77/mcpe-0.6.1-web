@@ -534,6 +534,22 @@ EM_JS(char*, mcpe_social_dm_messages, (), {
 EM_JS(void, mcpe_social_send_dm, (const char* peer, const char* text), {
 	if (window.mcpeSocial) window.mcpeSocial.sendDm(UTF8ToString(peer), UTF8ToString(text));
 });
+EM_JS(int, mcpe_social_unread_modchat, (), {
+	return window.mcpeSocial ? (window.mcpeSocial.unreadModChatCount() | 0) : 0;
+});
+EM_JS(void, mcpe_social_mark_modchat_seen, (), {
+	if (window.mcpeSocial) window.mcpeSocial.markModChatSeen();
+});
+EM_JS(char*, mcpe_social_modchat_records, (), {
+	var text = window.mcpeSocial ? (window.mcpeSocial.modChatRecords() || '') : '';
+	var len = lengthBytesUTF8(text) + 1;
+	var buf = _malloc(len);
+	stringToUTF8(text, buf, len);
+	return buf;
+});
+EM_JS(void, mcpe_social_send_modchat, (const char* text), {
+	if (window.mcpeSocial) window.mcpeSocial.sendModChat(UTF8ToString(text));
+});
 
 void AppPlatform_sdl::friendAction(const std::string& action, const std::string& target) { mcpe_players_friend_action(action.c_str(), target.c_str()); }
 int AppPlatform_sdl::friendActionStatus() { return mcpe_players_friend_status(); }
@@ -543,6 +559,7 @@ void AppPlatform_sdl::clearFriendActionStatus() { mcpe_players_clear_friend_stat
 int AppPlatform_sdl::socialUnreadGlobalChatCount() { return mcpe_social_unread_global_chat(); }
 int AppPlatform_sdl::socialPendingFriendCount()    { return mcpe_social_pending_friends(); }
 int AppPlatform_sdl::socialUnreadDmCount()         { return mcpe_social_unread_dms(); }
+int AppPlatform_sdl::socialUnreadModChatCount()    { return mcpe_social_unread_modchat(); }
 
 std::string AppPlatform_sdl::dmThreadRecords() { return takeString(mcpe_social_dm_threads()); }
 void AppPlatform_sdl::openDm(const std::string& peer) { mcpe_social_open_dm(peer.c_str()); }
@@ -550,6 +567,9 @@ void AppPlatform_sdl::closeDm() { mcpe_social_close_dm(); }
 std::string AppPlatform_sdl::activeDmPeer() { return takeString(mcpe_social_active_dm_peer()); }
 std::string AppPlatform_sdl::dmMessageRecords() { return takeString(mcpe_social_dm_messages()); }
 void AppPlatform_sdl::sendDm(const std::string& peer, const std::string& text) { mcpe_social_send_dm(peer.c_str(), text.c_str()); }
+void AppPlatform_sdl::markModChatSeen() { mcpe_social_mark_modchat_seen(); }
+std::string AppPlatform_sdl::modChatRecords() { return takeString(mcpe_social_modchat_records()); }
+void AppPlatform_sdl::sendModChat(const std::string& text) { mcpe_social_send_modchat(text.c_str()); }
 
 /* ---------------------------------------------------------------------------
  * The soft keyboard
