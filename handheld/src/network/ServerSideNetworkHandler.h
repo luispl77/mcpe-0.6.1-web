@@ -97,6 +97,7 @@ private:
 	std::string _moderationFile;
 	long long _moderationMtime;
 	long long _moderationSize;
+	long long _moderationIno;
 	std::set<std::string> _moderators;
 	std::set<std::string> _bannedPlayers;
 };

@@ -2398,6 +2398,15 @@
         .then(function (r) { return r.ok ? r.json() : { players: [] }; })
         .then(function (data) {
           playersList = Array.isArray(data.players) ? data.players : [];
+          if (tok && me) {
+            var selfLow = me.toLowerCase();
+            for (var i = 0; i < playersList.length; i++) {
+              if (String(playersList[i].name || '').toLowerCase() === selfLow) {
+                isModFlag = !!playersList[i].moderator;
+                break;
+              }
+            }
+          }
           playersLoaded = true;
         })
         .catch(function () { playersLoaded = true; });
@@ -2602,6 +2611,10 @@
           socialSummary.latestIncomingDmId = tok ? (Number(d.latestIncomingDmId) || 0) : 0;
           if (tok && Array.isArray(d.dmThreads)) dmThreads = d.dmThreads;
           else if (!tok) dmThreads = [];
+          if (tok) {
+            if (typeof d.admin === 'boolean') isAdminFlag = d.admin;
+            if (typeof d.moderator === 'boolean') isModFlag = d.moderator;
+          }
           if (d.updateNotice && Number(d.updateNotice.reloadAt) > 0) {
             var sNow = Number(d.updateNotice.serverNow) || Date.now();
             var rem = Number(d.updateNotice.reloadAt) - sNow;
@@ -2674,6 +2687,9 @@
             }
           }
           chatModSet = mset;
+          if (tok && me && Array.isArray(d.moderators)) {
+            isModFlag = !!mset[me.toLowerCase()];
+          }
         })
         .catch(function () {});
       if (tok) {

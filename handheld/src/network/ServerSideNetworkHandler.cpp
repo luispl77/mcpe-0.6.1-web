@@ -30,7 +30,8 @@ ServerSideNetworkHandler::ServerSideNetworkHandler(Minecraft* minecraft, IRakNet
 	level(NULL),
 	_chatHistoryLoaded(false),
 	_moderationMtime(-1),
-	_moderationSize(-1)
+	_moderationSize(-1),
+	_moderationIno(-1)
 {
 	allowIncomingConnections(false);
 	rakPeer = raknetInstance->getPeer();
@@ -278,6 +279,7 @@ void ServerSideNetworkHandler::setModerationFile(const std::string& path)
 	_moderationFile = path;
 	_moderationMtime = -1;
 	_moderationSize = -1;
+	_moderationIno = -1;
 	pollModerationFile(true);
 }
 
@@ -335,9 +337,11 @@ void ServerSideNetworkHandler::pollModerationFile(bool force)
 	if (stat(_moderationFile.c_str(), &st) != 0) return;
 	long long mtime = (long long)st.st_mtime;
 	long long sz = (long long)st.st_size;
-	if (!force && mtime == _moderationMtime && sz == _moderationSize) return;
+	long long ino = (long long)st.st_ino;
+	if (!force && mtime == _moderationMtime && sz == _moderationSize && ino == _moderationIno) return;
 	_moderationMtime = mtime;
 	_moderationSize = sz;
+	_moderationIno = ino;
 
 	FILE* f = fopen(_moderationFile.c_str(), "rb");
 	if (!f) return;
@@ -355,6 +359,7 @@ void ServerSideNetworkHandler::pollModerationFile(bool force)
 	fclose(f);
 	_moderators.swap(nextMods);
 	_bannedPlayers.swap(nextBans);
+	LOGI("[MOD] Loaded moderation file: %u mods, %u bans\n", (unsigned)_moderators.size(), (unsigned)_bannedPlayers.size());
 	kickBannedPlayers();
 }
 
@@ -1022,11 +1027,19 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, MessageP
 				player->name.c_str(), target->name.c_str(), itemId, itemAux, totalCount, addedToInv, droppedAtFeet);
 			return;
 		}
-		if ((isOwner || isMod) && equalsIgnoreCaseServer(verb, "say") && !rest.empty()) {
+		if ((isOwner || isMod) && equalsIgnoreCaseServer(verb, "say")) {
+			if (rest.empty()) {
+				sendPrivateServerMsg(rakPeer, source, "Usage: /say <message>");
+				return;
+			}
 			displayGameMessage((isOwner ? "[Server] " : "[Mod] ") + rest);
 			return;
 		}
-		if ((isOwner || isMod) && equalsIgnoreCaseServer(verb, "kick") && !rest.empty()) {
+		if ((isOwner || isMod) && equalsIgnoreCaseServer(verb, "kick")) {
+			if (rest.empty()) {
+				sendPrivateServerMsg(rakPeer, source, "Usage: /kick <player>");
+				return;
+			}
 			Player* target = findPlayerByQueryServer(level, rest);
 			if (target == player) target = NULL;
 			if (!target) {
@@ -1043,7 +1056,11 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, MessageP
 			displayGameMessage("Kicked " + kickedName);
 			return;
 		}
-		if (isOwner && (equalsIgnoreCaseServer(verb, "mod") || equalsIgnoreCaseServer(verb, "unmod")) && !rest.empty()) {
+		if (isOwner && (equalsIgnoreCaseServer(verb, "mod") || equalsIgnoreCaseServer(verb, "unmod"))) {
+			if (rest.empty()) {
+				sendPrivateServerMsg(rakPeer, source, "Usage: /" + toLowerServer(verb) + " <player>");
+				return;
+			}
 			std::string targetLow = toLowerServer(trimServer(rest));
 			if (targetLow.empty() || isOwnerNameServer(targetLow) || equalsIgnoreCaseServer(targetLow, player->name)) {
 				sendPrivateServerMsg(rakPeer, source, "Invalid moderator target");
@@ -1057,7 +1074,11 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, MessageP
 			sendPrivateServerMsg(rakPeer, source, (add ? std::string("Made moderator: ") : std::string("Removed moderator: ")) + rest);
 			return;
 		}
-		if ((isOwner || isMod) && equalsIgnoreCaseServer(verb, "ban") && !rest.empty()) {
+		if ((isOwner || isMod) && equalsIgnoreCaseServer(verb, "ban")) {
+			if (rest.empty()) {
+				sendPrivateServerMsg(rakPeer, source, "Usage: /ban <player>");
+				return;
+			}
 			std::string targetLow = toLowerServer(trimServer(rest));
 			if (targetLow.empty() || isOwnerNameServer(targetLow) || equalsIgnoreCaseServer(targetLow, player->name) ||
 			    (!isOwner && isModeratorName(targetLow))) {
@@ -1072,7 +1093,11 @@ void ServerSideNetworkHandler::handle(const RakNet::RakNetGUID& source, MessageP
 			sendPrivateServerMsg(rakPeer, source, "Banned " + rest);
 			return;
 		}
-		if ((isOwner || isMod) && equalsIgnoreCaseServer(verb, "unban") && !rest.empty()) {
+		if ((isOwner || isMod) && equalsIgnoreCaseServer(verb, "unban")) {
+			if (rest.empty()) {
+				sendPrivateServerMsg(rakPeer, source, "Usage: /unban <player>");
+				return;
+			}
 			std::string targetLow = toLowerServer(trimServer(rest));
 			if (targetLow.empty()) return;
 			_bannedPlayers.erase(targetLow);

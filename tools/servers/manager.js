@@ -1206,6 +1206,8 @@ const server = http.createServer((req, res) => {
 			pendingFriendRequests: pendingFriendRequests,
 			latestIncomingDmId: dmSum.latestIncomingDmId,
 			dmThreads: dmSum.threads,
+			admin: viewerAcc ? isOwnerAccount(viewerAcc.user) : false,
+			moderator: viewerAcc ? isModeratorAccount(viewerAcc.user) : false,
 			clientBuild: clientBuild,
 			updateNotice: activeNotice
 		});
