@@ -67,6 +67,7 @@ extern "C" void mcpe_notify_screen_changed();
 
 #include "player/input/MouseTurnInput.h"
 #include "../world/entity/MobFactory.h"
+#include "../world/entity/animal/Animal.h"
 #include "../world/level/MobSpawner.h"
 #include "../util/Mth.h"
 #include "../network/packet/InteractPacket.h"
@@ -1284,13 +1285,18 @@ void Minecraft::handleBuildAction(BuildActionIntention* action) {
 			missTime = 10;
 		}
     } else if (hitResult.type == ENTITY) {
-        if (action->isAttack()) {
+        bool mobileFeedTap = action->isBuild() && action->isAttack()
+            && hitResult.entity
+            && hitResult.entity->getCreatureBaseType() == MobTypes::BaseCreature
+            && ((Animal*)hitResult.entity)->canBeFed(player->inventory->getSelected());
+        if (action->isAttack() && !mobileFeedTap) {
 			player->swing();
 			//LOGI("attacking!\n");
 			InteractPacket packet(InteractPacket::Attack, player->entityId, hitResult.entity->entityId);
 			raknetInstance->send(packet);
             gameMode->attack(player, hitResult.entity);
-		} else if (action->isInteract()) {
+		} else if (action->isInteract() || mobileFeedTap) {
+			if (mobileFeedTap) player->swing();
 			if (hitResult.entity->interactPreventDefault())
 				mayUse = false;
 			//LOGI("interacting!\n");

@@ -236,6 +236,38 @@ bool Sheep::shouldHoldGround()
 	return eatAnimationTick > 0;
 }
 
+static int mixSheepWoolColors(int c1, int c2)
+{
+	if (c1 == c2) return c1;
+	int a = (c1 < c2) ? c1 : c2;
+	int b = (c1 < c2) ? c2 : c1;
+	// Wool colors: 0=white,1=orange,2=magenta,3=lightBlue,4=yellow,5=lime,6=pink,7=gray,8=silver,9=cyan,10=purple,11=blue,12=brown,13=green,14=red,15=black
+	if (a == 4 && b == 14) return 1;   // yellow + red -> orange
+	if (a == 0 && b == 14) return 6;   // white + red -> pink
+	if (a == 11 && b == 14) return 10; // blue + red -> purple
+	if (a == 0 && b == 11) return 3;   // white + blue -> light blue
+	if (a == 11 && b == 13) return 9;  // blue + green -> cyan
+	if (a == 0 && b == 13) return 5;   // white + green -> lime
+	if (a == 0 && b == 15) return 7;   // white + black -> gray
+	if (a == 0 && b == 7) return 8;    // white + gray -> silver
+	if (a == 6 && b == 10) return 2;   // pink + purple -> magenta
+	return -1;
+}
+
+Animal* Sheep::getBreedOffspring( Animal* target )
+{
+	Sheep* baby = new Sheep(level);
+	int c1 = getColor();
+	int c2 = (target && target->getEntityTypeId() == MobTypes::Sheep) ? ((Sheep*)target)->getColor() : c1;
+	int mixed = mixSheepWoolColors(c1, c2);
+	if (mixed >= 0) {
+		baby->setColor(mixed);
+	} else {
+		baby->setColor(random.nextInt(2) == 0 ? c1 : c2);
+	}
+	return baby;
+}
+
 const char* Sheep::getAmbientSound()
 {
 	return "mob.sheep";

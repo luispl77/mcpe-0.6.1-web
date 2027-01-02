@@ -19,6 +19,12 @@ void AgableMob::setAge( int age ) {
 	else if (this->age >= 0 && age < 0) {
 		entityData.setFlag<SynchedEntityData::TypeChar>(DATA_FLAGS_ID, DATAFLAG_ISBABY);
 	}
+	if (this->age <= 0 && age > 0) {
+		entityData.setFlag<SynchedEntityData::TypeChar>(DATA_FLAGS_ID, DATAFLAG_BREED_COOLDOWN);
+	}
+	else if (this->age > 0 && age <= 0) {
+		entityData.clearFlag<SynchedEntityData::TypeChar>(DATA_FLAGS_ID, DATAFLAG_BREED_COOLDOWN);
+	}
 	this->age = age;
 }
 
@@ -49,5 +55,13 @@ bool AgableMob::isBaby() {
 		return age < 0;
 	} else {
 		return entityData.getFlag<SynchedEntityData::TypeChar>(DATA_FLAGS_ID, DATAFLAG_ISBABY);
+	}
+}
+
+bool AgableMob::isBreedCooldown() {
+	if (!level->isClientSide) {
+		return age > 0;
+	} else {
+		return entityData.getFlag<SynchedEntityData::TypeChar>(DATA_FLAGS_ID, DATAFLAG_BREED_COOLDOWN);
 	}
 }

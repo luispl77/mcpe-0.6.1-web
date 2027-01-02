@@ -51,6 +51,7 @@ protected:
 	void updateAi();
 
 	virtual void findRandomStrollLocation();
+	void clearPath() { path.destroy(); }
 	int attackTargetId;
     bool holdGround;
     int fleeTime;

@@ -18,7 +18,7 @@ int Pig::getEntityTypeId() const
 
 bool Pig::interact( Player* player )
 {
-	return false;
+	return super::interact(player);
 }
 
 bool Pig::hasSaddle()

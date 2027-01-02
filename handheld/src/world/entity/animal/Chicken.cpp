@@ -1,5 +1,7 @@
 #include "Chicken.h"
 #include "../../item/Item.h"
+#include "../../item/ItemInstance.h"
+#include "../../item/Item.h"
 #include "../../level/Level.h"
 
 Chicken::Chicken( Level* level )
@@ -105,6 +107,11 @@ void Chicken::dropDeathLoot( /*bool wasKilledByPlayer, int playerBonusLevel*/ )
 	//if (isOnFire()) spawnAtLocation(Item::chicken_cooked->id, 1); //@fire
 	//else
 	    spawnAtLocation(Item::chicken_raw->id, 1);
+}
+
+bool Chicken::isFood( const ItemInstance* item ) const
+{
+	return item != NULL && item->id == Item::seeds_wheat->id;
 }
 
 Animal* Chicken::getBreedOffspring( Animal* target )

@@ -20,6 +20,7 @@ public:
     int getMaxHealth();
 
     void aiStep();
+    bool isFood(const ItemInstance* item) const;
 
     void addAdditonalSaveData(CompoundTag* tag);
     void readAdditionalSaveData(CompoundTag* tag);

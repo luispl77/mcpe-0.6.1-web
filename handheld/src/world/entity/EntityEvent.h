@@ -18,6 +18,7 @@ public:
     static const char USE_ITEM_COMPLETE = 9;
 
     static const char EAT_GRASS = 10;
+    static const char IN_LOVE_HEARTS = 11;
 };
 
 #endif /*NET_MINECRAFT_WORLD_ENTITY__EntityEvent_H__*/

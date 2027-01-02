@@ -71,6 +71,7 @@ protected:
 
     /*@Override*/
     bool shouldHoldGround();
+    Animal* getBreedOffspring(Animal* target);
 
     const char* getAmbientSound();
     std::string getHurtSound();
